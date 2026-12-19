@@ -58,6 +58,7 @@ class ResearchContext(BaseModel):
     sources: list[SearchResult]
     findings: list[Finding]
     summary: str
+    sample_data: bool = False  # True when the sources are invented demo snippets (SEARCH_PROVIDER=mock)
 
 
 # ---------- Layer 1: personalised draft ----------

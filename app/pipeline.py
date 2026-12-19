@@ -110,6 +110,8 @@ class Pipeline:
         summary = f"{len(ctx.queries)} queries, {len(ctx.sources)} sources, {len(ctx.findings)} findings kept"
         if not ctx.sources:
             summary += f" - {ctx.summary}"
+        elif ctx.sample_data:
+            summary += " (sample data, not real research)"
         return {"research": ctx}, usage, "ok", summary, ctx.model_dump()
 
     def _write(self, st: PipelineState) -> NodeResult:

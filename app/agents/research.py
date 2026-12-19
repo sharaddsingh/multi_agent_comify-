@@ -49,6 +49,7 @@ def research(req: Requirement, llm: LLMProvider, search: SearchProvider, model: 
     search_tokens = (sum(u.input_tokens for u in search_usage), sum(u.output_tokens for u in search_usage))
     if not sources:
         why = ("web search unavailable: " + search_error[:300]) if search_error else (
+            "research is turned off (SEARCH_PROVIDER=none)" if getattr(search, "name", "") == "none" else
             "no organisation or topics given" if not queries else "the search found nothing relevant")
         empty = ResearchContext(queries=queries, sources=[], findings=[], summary=f"No research used ({why}).")
         return empty, Usage(model, *search_tokens, extra_cost_usd=search_cost)
@@ -66,7 +67,9 @@ def research(req: Requirement, llm: LLMProvider, search: SearchProvider, model: 
     findings = [f for f in out.findings if f.source_ids and set(f.source_ids) <= valid_ids]
     total = Usage(model, usage.input_tokens + search_tokens[0], usage.output_tokens + search_tokens[1],
                   extra_cost_usd=search_cost)
-    return ResearchContext(queries=queries, sources=sources, findings=findings, summary=out.summary), total
+    sample = getattr(search, "name", "") == "mock"
+    return ResearchContext(queries=queries, sources=sources, findings=findings, summary=out.summary,
+                           sample_data=sample), total
 
 
 def write(

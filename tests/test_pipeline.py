@@ -44,9 +44,14 @@ def codes(report) -> set[str]:
     return {e.code for e in report.errors}
 
 
-def make_pipeline(llm=None, max_revisions=2, prefer_langgraph=False):
+class FixtureSearch(MockSearch):
+    """The canned snippets, but treated as real research so the send tests can send."""
+    name = "fixture"
+
+
+def make_pipeline(llm=None, max_revisions=2, prefer_langgraph=False, search=None):
     s = Settings(llm_provider="mock", search_provider="mock", max_revisions=max_revisions, db_path=":memory:")
-    return Pipeline(s, llm or MockLLM(), MockSearch(), Store(":memory:"), prefer_langgraph=prefer_langgraph)
+    return Pipeline(s, llm or MockLLM(), search or FixtureSearch(), Store(":memory:"), prefer_langgraph=prefer_langgraph)
 
 
 # ----------------------------------------------------------------- Layer 2 (deterministic)
@@ -604,3 +609,53 @@ def test_search_outage_means_no_research_not_a_failed_run():
     run = p.store.get_run(p.run(Requirement.model_validate_json(open("examples/email_outreach.json").read())))
     assert run["status"] == "APPROVED"
     assert run["research"]["sources"] == [] and "web search unavailable" in run["research"]["summary"]
+
+
+
+# ----------------------------------------------------------------- limits that are now enforced
+def test_sample_research_can_never_be_sent(monkeypatch):
+    from app import api
+
+    p = make_pipeline(search=MockSearch())
+    monkeypatch.setattr(api, "pipeline", p)
+    monkeypatch.setattr(api, "store", p.store)
+    run_id = p.run(Requirement.model_validate_json(open("examples/email_outreach.json").read()))
+    run = p.store.get_run(run_id)
+    assert run["status"] == "APPROVED" and run["research"]["sample_data"]
+    r = TestClient(api.app).post(f"/api/runs/{run_id}/authorize-send", json={"confirm": True, "authorized_by": "Me"})
+    assert r.status_code == 409 and "sample research" in r.json()["detail"]
+    assert p.store.get_run(run_id)["send_status"] == "not_sent"
+
+
+def test_research_can_be_turned_off():
+    from app.search import make_search
+
+    p = make_pipeline(search=make_search(Settings(search_provider="none")))
+    run = p.store.get_run(p.run(Requirement.model_validate_json(open("examples/email_outreach.json").read())))
+    assert run["status"] == "APPROVED" and run["research"]["sources"] == []
+    assert "turned off" in run["research"]["summary"]
+
+
+def test_dashboard_password(monkeypatch):
+    import base64
+
+    from app import api
+
+    monkeypatch.setattr(api.settings, "dashboard_password", "s3cret")
+    client = TestClient(api.app)
+    assert client.get("/api/config").status_code == 401
+    bad = base64.b64encode(b"me:wrong").decode()
+    assert client.get("/api/config", headers={"Authorization": f"Basic {bad}"}).status_code == 401
+    good = base64.b64encode(b"anyone:s3cret").decode()
+    assert client.get("/api/config", headers={"Authorization": f"Basic {good}"}).status_code == 200
+    monkeypatch.setattr(api.settings, "dashboard_password", "")
+    assert client.get("/api/config").status_code == 200
+
+
+def test_eval_runs_every_example(monkeypatch, capsys):
+    from app import evals
+
+    monkeypatch.setattr(evals, "get_settings", lambda: Settings(llm_provider="mock", search_provider="mock", db_path=":memory:"))
+    assert evals.main(["examples"]) == 0
+    out = capsys.readouterr().out
+    assert "Approved 5/5" in out and "payment_reminder" in out

@@ -1,0 +1,12 @@
+{
+  "channel": "email",
+  "recipient_name": "Ananya Iyer",
+  "recipient_email": "ananya.iyer@example.com",
+  "recipient_org": "Greenfield Public School",
+  "recipient_role": "Principal",
+  "sender_name": "Alex Morgan",
+  "sender_org": "Brightpath Tutors",
+  "purpose": "Invite Ananya to a free online workshop for teachers on exam-season study plans, on 15 January at 4pm",
+  "tone": "warm and professional",
+  "preferences": ["Keep it under 150 words", "Ask her to reply to reserve a seat"]
+}

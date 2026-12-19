@@ -5,12 +5,14 @@ Then open http://127.0.0.1:8000
 """
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import json
+import secrets
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
 from .assistant import Assistant, ChatRequest, ChatResponse
@@ -31,6 +33,25 @@ assistant = Assistant(pipeline.llm, settings.judge_model, store, use_llm=setting
 STATIC = Path(__file__).parent / "static"
 
 app = FastAPI(title="Multi-Agent Communication Pipeline", version="0.1.0")
+
+
+def _password_ok(header: str) -> bool:
+    if not header.startswith("Basic "):
+        return False
+    try:
+        _, _, given = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+    except ValueError:
+        return False
+    return secrets.compare_digest(given.encode(), settings.dashboard_password.encode())
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    """With DASHBOARD_PASSWORD set, every page and API call needs it (HTTP Basic, any username)."""
+    if settings.dashboard_password and not _password_ok(request.headers.get("authorization", "")):
+        return Response("Password required.", status_code=401,
+                        headers={"WWW-Authenticate": 'Basic realm="Agent Pipeline", charset="UTF-8"'})
+    return await call_next(request)
 
 
 @app.get("/")
@@ -172,6 +193,9 @@ def authorize_send(run_id: str, body: AuthorizeSend) -> dict:
     if not body.confirm or not body.authorized_by.strip():
         raise HTTPException(400, "Sending needs confirm=true and the name of the person authorising it.")
     req, draft = run["requirement"], DraftMessage.model_validate(run["draft"])
+    if (run.get("research") or {}).get("sample_data") and draft.claims:
+        raise HTTPException(409, "This message uses invented sample research (SEARCH_PROVIDER=mock), so it can't be "
+                                 "sent. Set SEARCH_PROVIDER=none or gemini in .env, restart, and run it again.")
     real = req["channel"] == "email" and email_enabled(settings)
     if real:
         if not req.get("recipient_email"):

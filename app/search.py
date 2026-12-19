@@ -108,6 +108,15 @@ def _resolve_all(urls: list[str]) -> list[str]:
         return list(pool.map(_resolve, urls))
 
 
+class NoSearch:
+    """Research turned off: messages are written from the request alone, with no web facts."""
+
+    name = "none"
+
+    def search(self, query: str, limit: int) -> list[dict]:
+        return []
+
+
 class MockSearch:
     """Offline search that returns clearly fake, example.com results for the recipient's organisation."""
 
@@ -134,7 +143,9 @@ def make_search(settings: Settings, llm=None) -> SearchProvider:
         return GoogleSearch(settings.google_api_key, settings.google_cse_id)
     if settings.search_provider == "mock":
         return MockSearch()
-    raise ValueError(f"Unknown SEARCH_PROVIDER {settings.search_provider!r} (use 'mock', 'gemini' or 'google').")
+    if settings.search_provider == "none":
+        return NoSearch()
+    raise ValueError(f"Unknown SEARCH_PROVIDER {settings.search_provider!r} (use 'mock', 'none', 'gemini' or 'google').")
 
 
 def build_queries(req: Requirement) -> list[str]:

@@ -1,0 +1,10 @@
+{
+  "channel": "email",
+  "recipient_name": "Rahul Verma",
+  "recipient_email": "rahul.verma@example.com",
+  "sender_name": "Neha Kapoor",
+  "sender_org": "Brightpath Tutors",
+  "purpose": "Remind Rahul that the November tutoring invoice is due on 30 November and explain that he can pay by UPI or bank transfer",
+  "tone": "polite and friendly",
+  "preferences": ["Do not sound pushy", "Offer help if there is a problem"]
+}
