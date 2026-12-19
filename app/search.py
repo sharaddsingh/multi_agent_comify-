@@ -1,6 +1,7 @@
 """Pluggable web search used by the research agent."""
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional, Protocol
 from urllib.parse import urlparse
@@ -109,26 +110,31 @@ def _resolve_all(urls: list[str]) -> list[str]:
 
 
 class TavilySearch:
-    """Tavily web search (needs TAVILY_API_KEY). Free plan: 1,000 basic searches a month, no card.
+    """Tavily web search.
 
-    Each result's snippet is text taken from the web page itself, which is what the
+    With TAVILY_API_KEY it uses your account (free plan: 1,000 searches a month). Without a
+    key it uses Tavily's keyless mode: no account or card, but with lower, unpublished rate
+    limits. Each result's snippet is text taken from the web page itself, which is what the
     citation and fact checks compare claims against.
     """
 
     name = "tavily"
     URL = "https://api.tavily.com/search"
 
-    def __init__(self, api_key: str) -> None:
-        if not api_key:
-            raise ValueError("SEARCH_PROVIDER=tavily needs TAVILY_API_KEY (free key from tavily.com).")
+    def __init__(self, api_key: str = "") -> None:
         self.api_key = api_key
         self.status = "unknown"
+
+    def _headers(self) -> dict:
+        if self.api_key:
+            return {"Authorization": f"Bearer {self.api_key}"}
+        return {"X-Tavily-Access-Mode": "keyless"}
 
     def search(self, query: str, limit: int) -> list[dict]:
         try:
             resp = httpx.post(
                 self.URL,
-                headers={"Authorization": f"Bearer {self.api_key}"},
+                headers=self._headers(),
                 json={"query": query, "max_results": min(limit, 10), "search_depth": "basic",
                       "include_answer": False, "include_raw_content": False},
                 timeout=20,
@@ -143,10 +149,18 @@ class TavilySearch:
             raise
         self.status = "ok"
         return [
-            {"title": r.get("title", ""), "url": r.get("url", ""), "snippet": " ".join((r.get("content") or "").split())[:800]}
+            {"title": r.get("title", ""), "url": r.get("url", ""), "snippet": _clean_page_text(r.get("content") or "")}
             for r in resp.json().get("results", [])
-            if r.get("url") and r.get("content")
+            if r.get("url") and _clean_page_text(r.get("content") or "")
         ]
+
+
+def _clean_page_text(text: str, limit: int = 800) -> str:
+    """Page extracts come as rough markdown; keep the words, drop headings marks and boilerplate."""
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)  # [link](url) -> link
+    text = re.sub(r"(?i)\bskip to (main )?content\b", " ", text)
+    text = re.sub(r"[#*_>|`]+", " ", text)
+    return " ".join(text.split())[:limit]
 
 
 class NoSearch:

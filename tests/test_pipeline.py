@@ -670,14 +670,14 @@ def test_tavily_search_maps_results_and_reports_errors(monkeypatch):
 
     def fake_post(url, headers, json, timeout):
         calls.append((url, headers, json))
-        body = {"results": [{"title": "Acme opens Pune office", "url": "https://acme.com/news", "content": "Acme opened\n a Pune office in 2026."},
+        body = {"results": [{"title": "Acme opens Pune office", "url": "https://acme.com/news", "content": "Skip to content # News\n**Acme opened**\n a [Pune office](https://acme.com/pune) in 2026."},
                             {"title": "No text", "url": "https://x.com", "content": ""}]}
         return httpx.Response(200, json=body, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(httpx, "post", fake_post)
     t = TavilySearch("tvly-test")
     results = run_searches(t, ["acme news"], 5)
-    assert [(r.id, r.url, r.snippet) for r in results] == [("S1", "https://acme.com/news", "Acme opened a Pune office in 2026.")]
+    assert [(r.id, r.url, r.snippet) for r in results] == [("S1", "https://acme.com/news", "News Acme opened a Pune office in 2026.")]
     assert calls[0][1]["Authorization"] == "Bearer tvly-test" and calls[0][2]["search_depth"] == "basic"
     assert t.status == "ok"
 
@@ -685,5 +685,7 @@ def test_tavily_search_maps_results_and_reports_errors(monkeypatch):
     with pytest.raises(RuntimeError, match="limit reached"):
         t.search("acme", 5)
     assert t.status == "unavailable"
-    with pytest.raises(ValueError):
-        TavilySearch("")
+    # no key: Tavily's keyless mode, no Authorization header
+    monkeypatch.setattr(httpx, "post", fake_post)
+    TavilySearch("").search("acme", 5)
+    assert calls[-1][1] == {"X-Tavily-Access-Mode": "keyless"}
