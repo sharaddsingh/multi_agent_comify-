@@ -580,7 +580,7 @@ async function loadConfig() {
   }
   const demo = c.llm_provider === "mock";
   $("#mailState").textContent = c.email_sending ? "On" : "Off";
-  $("#sys").innerHTML = `<div class="row"><span><span class="dot"></span><b>All agents ready</b></span><span></span></div><div class="muted">${demo ? "Demo mode: sample answers, no AI calls" : "Connected to the AI service"}</div><div class="muted">${c.search_status === "unavailable" ? (c.search_provider === "tavily" ? "Research: off (Tavily search unavailable)" : "Research: off (Google search needs Gemini billing)") : { tavily: c.search_status === "ok" ? "Research: live web search" : "Research: web search (Tavily)", gemini: c.search_status === "ok" ? "Research: live Google search" : "Research: Google search", google: "Research: live Google search", mock: "Research: sample data only (can't be sent)", none: "Research: off" }[c.search_provider] || ""}</div><div class="muted">${c.email_sending ? "Email sending is on" : "Email sending is off (outbox only)"}</div>`;
+  $("#sys").innerHTML = `<div class="row"><span><span class="dot"></span><b>All agents ready</b></span><span></span></div><div class="muted">${demo ? "Demo mode: sample answers, no AI calls" : "Connected to the AI service"}</div><div class="muted">${c.search_status === "unavailable" ? (c.search_provider === "tavily" ? "Research: off (Tavily search unavailable)" : "Research: off (Google search needs Gemini billing)") : { tavily: c.search_status === "ok" ? "Research: live web search" : "Research: web search (Tavily)", gemini: c.search_status === "ok" ? "Research: live Google search" : "Research: Google search", google: "Research: live Google search", mock: "Research: sample data only (can't be sent)", none: "Research: off" }[c.search_provider] || ""}</div><div class="muted">${c.public_demo ? "Public demo: email sending is off" : c.email_sending ? "Email sending is on" : "Email sending is off (outbox only)"}</div>`;
 }
 
 /* ============ ASSISTANT ============ */
@@ -826,6 +826,7 @@ function sendCard(r) {
   if (r.status === "APPROVED" && r.research?.sample_data && (r.draft?.claims || []).length) return `<div style="display:flex;gap:10px;font-size:13px"><span style="color:var(--warn)">${icon("x", 18)}</span><div><b>Can't be sent: this message uses sample research</b><div class="muted">The facts about the recipient come from invented demo data. Turn off sample research (<code>SEARCH_PROVIDER=none</code> in <code>.env</code>), restart, and run it again.</div></div></div>`;
   if (r.status !== "APPROVED") return `<div class="muted" style="font-size:13px">Only approved messages can be sent${r.status === "RUNNING" ? ". Waiting for the agents to finish." : "."}</div>`;
   const what = real ? `This sends a real email to <b>${esc(to)}</b> from your Gmail account.`
+    : r.channel === "email" && state.cfg?.public_demo ? "This is a public demo, so email sending is off. Approving saves the message to the outbox."
     : r.channel === "email" ? `Email sending isn't set up yet, so this only saves the message to the outbox. <a href="#/settings">How to set it up</a>`
     : "Chat sending isn't connected yet, so this saves the message to the outbox.";
   return `<form id="sendForm" style="display:grid;gap:10px"><div style="font-size:13px;color:var(--ink-2)">${what}</div>

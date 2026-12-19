@@ -1,6 +1,6 @@
 # Render Blueprint: deploys the app as a free web service.
 # Render dashboard -> New -> Blueprint -> pick this GitHub repo. It asks for the values marked
-# "sync: false" (your keys); DASHBOARD_PASSWORD is generated for you (see the service's Environment tab).
+# "sync: false" (your keys).
 services:
   - type: web
     name: multi-agent-pipeline
@@ -23,12 +23,13 @@ services:
         sync: false
       - key: TAVILY_API_KEY
         sync: false
-      # Required: the app refuses to serve on Render without it. Share it with the people you invite.
-      - key: DASHBOARD_PASSWORD
-        generateValue: true
+      # No password by default: the link opens directly as a public demo, with email sending off
+      # and at most 20 runs an hour. To require a password, add DASHBOARD_PASSWORD in the
+      # Environment tab (then email can be turned on with SMTP_USER / SMTP_PASSWORD).
+      - key: PUBLIC_RUNS_PER_HOUR
+        value: "20"
       # Free instances have no lasting disk: runs and the outbox reset on every restart or redeploy.
       - key: DB_PATH
         value: /tmp/pipeline.db
       - key: OUTBOX_DIR
         value: /tmp/outbox
-      # Email sending stays off unless you add SMTP_USER and SMTP_PASSWORD in the Environment tab.

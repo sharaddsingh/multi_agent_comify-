@@ -90,7 +90,7 @@ Copy `.env.example` to `.env` and fill in what you need. `.env` is git-ignored; 
 | `SEARCH_PROVIDER` | Where research comes from (see below). |
 | `TAVILY_API_KEY` | Optional key from tavily.com for `SEARCH_PROVIDER=tavily`. Without it, keyless mode is used. |
 | `SMTP_USER` / `SMTP_PASSWORD` | Gmail address and an **App Password**. When set, approved emails are really sent. |
-| `DASHBOARD_PASSWORD` | Optional. The browser asks for it before showing the app or API (any username). |
+| `DASHBOARD_PASSWORD` | Optional. The browser asks for it before showing the app or API (any username). Without it, an online deployment runs as a public demo (email off, runs capped). |
 | `MAX_REVISIONS` | How many rewrites a draft gets before the run stops (default 2). |
 | `SEARCH_COST_USD` | Cost per Google search for the cost estimate (default 0.014; set 0 while you're inside the free allowance). |
 | `DB_PATH` / `OUTBOX_DIR` | Where runs and the outbox copies are stored (default `data/`). |
@@ -195,8 +195,8 @@ These are by design or need more than code, so check them yourself:
   them in the preview.
 - **Chat messages aren't delivered.** Approved chat messages are saved to the outbox for
   you to paste; there's no WhatsApp or Slack sender yet.
-- **One user at a time.** The optional password protects the app, but there are no
-  separate accounts or roles, and runs execute inside the web server process.
+- **One user at a time.** There are no separate accounts or roles; the optional password is
+  shared. Runs execute inside the web server process.
 
 ---
 
@@ -234,22 +234,22 @@ fixed link such as `https://multi-agent-pipeline.onrender.com`.
 2. **New → Blueprint**, pick this repository, and confirm the `render.yaml` it finds.
 3. Paste your `GEMINI_API_KEY` and `TAVILY_API_KEY` when asked. They are stored in Render,
    never in the repo.
-4. Wait for the first deploy (a few minutes), then open the service's **Environment** tab
-   and copy the generated **`DASHBOARD_PASSWORD`**.
-5. Share the link and the password. The browser asks for the password; any username works.
+4. Wait for the first deploy (a few minutes), then share the link. It opens directly, with
+   no login.
 
-**Good to know**
-- **The password is required.** On Render the app refuses to serve without
-  `DASHBOARD_PASSWORD`, so nobody can use your AI quota through an open link.
-- **Email sending is off** unless you add `SMTP_USER` and `SMTP_PASSWORD` in the
-  Environment tab. Approved messages are saved to the outbox instead.
-- **Free plan limits:** the service sleeps after 15 minutes idle, and the first visit
-  takes 30–60 seconds to wake it. **Runs are wiped** on every restart, sleep or
-  redeploy, because the free plan has no lasting disk. Fine for a demo; for keeping
-  history, add a paid disk or a database.
-- **Every push to `main` redeploys** automatically.
-- Gemini's free tier may use prompts to improve Google's products, so demo with
-  public or made-up recipients.
+**The online link is a public demo.** Anyone with the link can use it, so:
+- **Email sending is always off.** Approved messages are saved to the outbox, even if Gmail
+  settings are added.
+- **At most 20 runs and 200 chat messages an hour** in total, to protect your free Gemini
+  and Tavily quotas (`PUBLIC_RUNS_PER_HOUR`, `PUBLIC_CHATS_PER_HOUR`).
+- **Anyone with the link can see the runs**, so demo with public or made-up recipients.
+- To make it private instead, add `DASHBOARD_PASSWORD` in Render's Environment tab: the
+  browser then asks for it (any username), the limits are lifted, and email can be turned
+  on with `SMTP_USER` and `SMTP_PASSWORD`.
+
+**Free plan limits:** the service sleeps after 15 minutes idle, and the first visit takes
+30–60 seconds to wake it. **Runs are wiped** on every restart, sleep or redeploy, because
+the free plan has no lasting disk. Every push to `main` redeploys automatically.
 
 ---
 

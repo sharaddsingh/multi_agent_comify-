@@ -691,14 +691,31 @@ def test_tavily_search_maps_results_and_reports_errors(monkeypatch):
     assert calls[-1][1] == {"X-Tavily-Access-Mode": "keyless"}
 
 
-def test_public_host_without_password_is_locked(monkeypatch):
+def test_public_demo_without_password(monkeypatch, tmp_path):
     from app import api
 
-    client = TestClient(api.app)
-    monkeypatch.setattr(api.settings, "dashboard_password", "")
+    p = make_pipeline()
+    monkeypatch.setattr(api, "pipeline", p)
+    monkeypatch.setattr(api, "store", p.store)
+    monkeypatch.setattr(api, "settings", Settings(llm_provider="mock", db_path=":memory:", outbox_dir=str(tmp_path),
+                                                  smtp_user="me@gmail.com", smtp_password="abcdabcdabcdabcd"))
     monkeypatch.setenv("RENDER", "true")
-    assert client.get("/healthz").json() == {"ok": True}  # the platform's health check still works
-    r = client.get("/api/config")
-    assert r.status_code == 503 and "DASHBOARD_PASSWORD" in r.text
-    monkeypatch.delenv("RENDER")
-    assert client.get("/api/config").status_code == 200
+    monkeypatch.setattr(api, "RUN_LIMIT", api._HourlyLimit("NOPE", 2))
+    client = TestClient(api.app)
+    cfg = client.get("/api/config").json()  # opens with no password
+    assert cfg["public_demo"] and not cfg["email_sending"]  # email is off even with Gmail settings present
+
+    sent = []
+    monkeypatch.setattr(api, "send_email", lambda *a, **k: sent.append(a))
+    req = json.load(open("examples/email_outreach.json"))
+    run = client.post("/api/runs?wait=true", json=req).json()
+    r = client.post(f"/api/runs/{run['id']}/authorize-send", json={"confirm": True, "authorized_by": "Visitor"})
+    assert r.json()["send_status"] == "authorized" and not sent  # saved to the outbox, never emailed
+    assert client.post(f"/api/runs/{run['id']}/test-send").status_code == 409
+
+    assert client.post("/api/runs?wait=true", json=req).status_code == 202  # 2nd run in the hour
+    capped = client.post("/api/runs?wait=true", json=req)
+    assert capped.status_code == 429 and "2 runs an hour" in capped.json()["detail"]
+
+    monkeypatch.delenv("RENDER")  # on your own computer: no demo limits
+    assert not client.get("/api/config").json()["public_demo"]

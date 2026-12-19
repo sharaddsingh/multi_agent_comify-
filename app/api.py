@@ -11,6 +11,9 @@ import io
 import json
 import os
 import secrets
+import threading
+import time
+from collections import deque
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
@@ -57,18 +60,48 @@ def healthz() -> dict:
     return {"ok": True}
 
 
+def _public_demo() -> bool:
+    """Open link with no password: anyone can use it, so email is off and usage is capped."""
+    return _public_host() and not settings.dashboard_password
+
+
+def _email_on() -> bool:
+    return email_enabled(settings) and not _public_demo()
+
+
+class _HourlyLimit:
+    """Counts calls in the last hour (in memory; resets when the server restarts)."""
+
+    def __init__(self, env_name: str, default: int) -> None:
+        self.limit = int(os.getenv(env_name, str(default)))
+        self.calls: deque[float] = deque()
+        self.lock = threading.Lock()
+
+    def check(self, what: str) -> None:
+        if not _public_demo():
+            return
+        now = time.time()
+        with self.lock:
+            while self.calls and now - self.calls[0] > 3600:
+                self.calls.popleft()
+            if len(self.calls) >= self.limit:
+                wait = int(3600 - (now - self.calls[0])) // 60 + 1
+                raise HTTPException(429, f"This public demo allows {self.limit} {what} an hour. "
+                                         f"Please try again in about {wait} minutes.")
+            self.calls.append(now)
+
+
+RUN_LIMIT = _HourlyLimit("PUBLIC_RUNS_PER_HOUR", 20)
+CHAT_LIMIT = _HourlyLimit("PUBLIC_CHATS_PER_HOUR", 200)
+
+
 @app.middleware("http")
 async def require_password(request: Request, call_next):
     """With DASHBOARD_PASSWORD set, every page and API call needs it (HTTP Basic, any username).
 
-    On a public host without a password the app refuses to serve, so nobody can use your
-    AI quota or send email from your account through an open link.
+    Without one on a public host the app runs as an open demo: email sending is off and
+    runs and chat messages are capped per hour, to protect your AI quotas.
     """
-    if request.url.path == "/healthz":
-        return await call_next(request)
-    if not settings.dashboard_password and _public_host():
-        return Response("This deployment has no DASHBOARD_PASSWORD set, so it is locked. Add one in the "
-                        "hosting settings and redeploy.", status_code=503)
     if settings.dashboard_password and not _password_ok(request.headers.get("authorization", "")):
         return Response("Password required.", status_code=401,
                         headers={"WWW-Authenticate": 'Basic realm="Agent Pipeline", charset="UTF-8"'})
@@ -90,7 +123,8 @@ def config() -> dict:
         "search_status": getattr(pipeline.search, "status", "ok"),
         "max_revisions": settings.max_revisions,
         "orchestrator": pipeline.engine,
-        "email_sending": email_enabled(settings),
+        "email_sending": _email_on(),
+        "public_demo": _public_demo(),
         "data_id": store.data_id,
         "langgraph_note": "" if LANGGRAPH_AVAILABLE else f"LangGraph unavailable, using built-in runner ({LANGGRAPH_IMPORT_ERROR})",
     }
@@ -99,6 +133,7 @@ def config() -> dict:
 @app.post("/api/runs", status_code=202)
 def create_run(req: Requirement, background: BackgroundTasks, wait: bool = False) -> dict:
     """Start a run. By default it runs in the background; pass ?wait=true to block until it finishes."""
+    RUN_LIMIT.check("runs")
     run_id = pipeline.start(req)
     if wait:
         pipeline.execute(run_id, req)
@@ -114,6 +149,7 @@ def chat(req: ChatRequest) -> ChatResponse:
     For a new message it returns the understood request (`confirm`); the user checks it and the
     browser starts it with POST /api/runs. Chat never starts a run by itself and never authorises sending.
     """
+    CHAT_LIMIT.check("chat messages")
     return assistant.handle(req)
 
 
@@ -161,8 +197,9 @@ def test_send(run_id: str) -> dict:
     run = store.get_run(run_id)
     if not run:
         raise HTTPException(404, "Run not found")
-    if not email_enabled(settings):
-        raise HTTPException(409, "Email sending isn't set up (SMTP_USER / SMTP_PASSWORD in .env).")
+    if not _email_on():
+        raise HTTPException(409, "Email sending is off on the public demo." if _public_demo() else
+                            "Email sending isn't set up (SMTP_USER / SMTP_PASSWORD in .env).")
     if run["channel"] != "email" or not run.get("draft"):
         raise HTTPException(409, "Only email runs with a draft can be test-sent.")
     req, draft = run["requirement"], DraftMessage.model_validate(run["draft"])
@@ -217,7 +254,7 @@ def authorize_send(run_id: str, body: AuthorizeSend) -> dict:
     if (run.get("research") or {}).get("sample_data") and draft.claims:
         raise HTTPException(409, "This message uses invented sample research (SEARCH_PROVIDER=mock), so it can't be "
                                  "sent. Set SEARCH_PROVIDER=none or gemini in .env, restart, and run it again.")
-    real = req["channel"] == "email" and email_enabled(settings)
+    real = req["channel"] == "email" and _email_on()
     if real:
         if not req.get("recipient_email"):
             raise HTTPException(400, "This run has no recipient email address.")
