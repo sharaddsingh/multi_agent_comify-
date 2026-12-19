@@ -72,6 +72,8 @@ class Settings:
     google_cse_id: str = field(default_factory=lambda: os.getenv("GOOGLE_CSE_ID", ""))
     # Gemini Google Search grounding: 5,000 free searches a month, then about $14 per 1,000 (Dec 2026).
     # Set to 0 while you stay inside the free allowance.
+    # Tavily search API key (tavily.com; free plan: 1,000 searches a month, no card).
+    tavily_api_key: str = field(default_factory=lambda: os.getenv("TAVILY_API_KEY", ""))
     # Optional password for the dashboard and API (browser login box, any username). Empty = no login.
     dashboard_password: str = field(default_factory=lambda: os.getenv("DASHBOARD_PASSWORD", ""))
     search_cost_usd: float = field(default_factory=lambda: float(os.getenv("SEARCH_COST_USD", "0.014")))

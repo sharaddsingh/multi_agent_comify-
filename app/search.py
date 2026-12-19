@@ -108,6 +108,47 @@ def _resolve_all(urls: list[str]) -> list[str]:
         return list(pool.map(_resolve, urls))
 
 
+class TavilySearch:
+    """Tavily web search (needs TAVILY_API_KEY). Free plan: 1,000 basic searches a month, no card.
+
+    Each result's snippet is text taken from the web page itself, which is what the
+    citation and fact checks compare claims against.
+    """
+
+    name = "tavily"
+    URL = "https://api.tavily.com/search"
+
+    def __init__(self, api_key: str) -> None:
+        if not api_key:
+            raise ValueError("SEARCH_PROVIDER=tavily needs TAVILY_API_KEY (free key from tavily.com).")
+        self.api_key = api_key
+        self.status = "unknown"
+
+    def search(self, query: str, limit: int) -> list[dict]:
+        try:
+            resp = httpx.post(
+                self.URL,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                json={"query": query, "max_results": min(limit, 10), "search_depth": "basic",
+                      "include_answer": False, "include_raw_content": False},
+                timeout=20,
+            )
+            if resp.status_code in (401, 403):
+                raise RuntimeError(f"Tavily rejected the API key ({resp.status_code}); check TAVILY_API_KEY.")
+            if resp.status_code in (429, 432, 433):
+                raise RuntimeError(f"Tavily search limit reached ({resp.status_code}); the free plan allows 1,000 a month.")
+            resp.raise_for_status()
+        except Exception:
+            self.status = "unavailable"
+            raise
+        self.status = "ok"
+        return [
+            {"title": r.get("title", ""), "url": r.get("url", ""), "snippet": " ".join((r.get("content") or "").split())[:800]}
+            for r in resp.json().get("results", [])
+            if r.get("url") and r.get("content")
+        ]
+
+
 class NoSearch:
     """Research turned off: messages are written from the request alone, with no web facts."""
 
@@ -145,7 +186,9 @@ def make_search(settings: Settings, llm=None) -> SearchProvider:
         return MockSearch()
     if settings.search_provider == "none":
         return NoSearch()
-    raise ValueError(f"Unknown SEARCH_PROVIDER {settings.search_provider!r} (use 'mock', 'none', 'gemini' or 'google').")
+    if settings.search_provider == "tavily":
+        return TavilySearch(settings.tavily_api_key)
+    raise ValueError(f"Unknown SEARCH_PROVIDER {settings.search_provider!r} (use 'mock', 'none', 'tavily', 'gemini' or 'google').")
 
 
 def build_queries(req: Requirement) -> list[str]:

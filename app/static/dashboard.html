@@ -580,7 +580,7 @@ async function loadConfig() {
   }
   const demo = c.llm_provider === "mock";
   $("#mailState").textContent = c.email_sending ? "On" : "Off";
-  $("#sys").innerHTML = `<div class="row"><span><span class="dot"></span><b>All agents ready</b></span><span></span></div><div class="muted">${demo ? "Demo mode: sample answers, no AI calls" : "Connected to the AI service"}</div><div class="muted">${c.search_status === "unavailable" ? "Research: off (Google search needs Gemini billing)" : { gemini: c.search_status === "ok" ? "Research: live Google search" : "Research: Google search", google: "Research: live Google search", mock: "Research: sample data only (can't be sent)", none: "Research: off" }[c.search_provider] || ""}</div><div class="muted">${c.email_sending ? "Email sending is on" : "Email sending is off (outbox only)"}</div>`;
+  $("#sys").innerHTML = `<div class="row"><span><span class="dot"></span><b>All agents ready</b></span><span></span></div><div class="muted">${demo ? "Demo mode: sample answers, no AI calls" : "Connected to the AI service"}</div><div class="muted">${c.search_status === "unavailable" ? (c.search_provider === "tavily" ? "Research: off (Tavily search unavailable)" : "Research: off (Google search needs Gemini billing)") : { tavily: c.search_status === "ok" ? "Research: live web search" : "Research: web search (Tavily)", gemini: c.search_status === "ok" ? "Research: live Google search" : "Research: Google search", google: "Research: live Google search", mock: "Research: sample data only (can't be sent)", none: "Research: off" }[c.search_provider] || ""}</div><div class="muted">${c.email_sending ? "Email sending is on" : "Email sending is off (outbox only)"}</div>`;
 }
 
 /* ============ ASSISTANT ============ */

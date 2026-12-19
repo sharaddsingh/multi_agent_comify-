@@ -87,6 +87,7 @@ Copy `.env.example` to `.env` and fill in what you need. `.env` is git-ignored; 
 | `WRITER_MODEL` / `JUDGE_MODEL` | Optional. Defaults: writer `gemini-3.8-flash`, checker/judge `gemini-3.5-flash-lite`. |
 | `GEMINI_FALLBACK_MODELS` | Models to try, in order, when one is overloaded or rate-limited. |
 | `SEARCH_PROVIDER` | Where research comes from (see below). |
+| `TAVILY_API_KEY` | Free key from tavily.com, for `SEARCH_PROVIDER=tavily`. |
 | `SMTP_USER` / `SMTP_PASSWORD` | Gmail address and an **App Password**. When set, approved emails are really sent. |
 | `DASHBOARD_PASSWORD` | Optional. The browser asks for it before showing the app or API (any username). |
 | `MAX_REVISIONS` | How many rewrites a draft gets before the run stops (default 2). |
@@ -98,7 +99,8 @@ Copy `.env.example` to `.env` and fill in what you need. `.env` is git-ignored; 
 | Value | What happens | Can the message be sent? |
 |---|---|---|
 | `mock` | Invented sample snippets, for learning offline. | **No.** The send step refuses messages built on sample facts. |
-| `none` | No research. The message is written from your request alone. | Yes. Best choice on Gemini's free tier. |
+| `none` | No research. The message is written from your request alone. | Yes. |
+| `tavily` | **Real web search, free.** Sources are text taken from each web page, with its address. Needs `TAVILY_API_KEY` from tavily.com: 1,000 searches a month free, no card; a run uses about 2. | Yes. **Recommended free option.** When the monthly allowance runs out, research is skipped and the run continues. |
 | `gemini` | Real Google results through Gemini, using the same key. Each web page becomes a source with its real address. | Yes. **Needs billing on the key's Google project.** 5,000 searches a month are free, then about $14 per 1,000 (Dec 2026). Without billing, research is skipped and the run continues. |
 | `google` | Old Programmable Search API. Existing keys only; Google shuts it down on 1 January 2027. | Yes. |
 
@@ -184,6 +186,8 @@ These are by design or need more than code, so check them yourself:
   every verdict is shown on the run page, but it is not infallible.
 - **A wrong web page stays wrong.** If a source is mistaken, the message repeats it with a
   valid citation. Open the source links for anything important.
+- **Search results are short extracts.** The fact checker sees a few sentences from each
+  page, not the whole page, so a claim needs to match that extract to pass.
 - **Gemini search snippets are Gemini's sentences.** Google's grounding data ties each
   sentence to a page, but the text isn't copied from the page.
 - **Claims about your own company aren't checked.** You are the source for those; read
@@ -201,10 +205,10 @@ These are by design or need more than code, so check them yourself:
 .venv\Scripts\python -m pytest
 ```
 
-52 tests, all offline. They cover every rule, the fact checker's policy, rewrite and
+53 tests, all offline. They cover every rule, the fact checker's policy, rewrite and
 rejection paths (including simulated hallucinations caught by the right layer), the send
 gate, Gmail sending against a fake mail server, the chat assistant, the dashboard
-password, Gemini fallback, and Gemini search parsing.
+password, Gemini fallback, and Gemini and Tavily search parsing.
 
 **Evaluate after every prompt, rule or model change:**
 
@@ -224,7 +228,7 @@ own requests (with made-up recipients) as `.json` files, or point it at another 
 
 | Stage | Volume | What to add |
 |---|---|---|
-| **1. Just you** (today) | up to ~50 a day | Real research (`SEARCH_PROVIDER=gemini` with billing). Your own templates in `TEMPLATES` in `app/static/dashboard.html`. |
+| **1. Just you** (today) | up to ~50 a day | Real research: `SEARCH_PROVIDER=tavily` (free, ~500 runs a month) or `gemini` with billing. Your own templates in `TEMPLATES` in `app/static/dashboard.html`. |
 | **2. Small team** | ~50–300 a day | Separate logins and approvers; a shared Google Workspace sending address; a paid Gemini tier for customer data. |
 | **3. Campaigns** | hundreds a day | Bulk mode: upload a CSV of recipients, run each row, approve in a review queue after reading a sample. Unsubscribe line and opt-out list. |
 | **4. Production** | thousands a day | PostgreSQL instead of SQLite; a job queue (Redis + RQ or Celery); a transactional email service with SPF/DKIM/DMARC on your domain; WhatsApp Business API; alerts on error and rejection rates. |
@@ -247,7 +251,7 @@ land in spam. Only email people who expect to hear from you, and offer a way to 
 | `app/pipeline.py` | The agent graph, rewrite loop and step tracing. |
 | `app/graph.py` | Runs the graph on LangGraph, or on a small built-in runner if LangGraph can't load. |
 | `app/llm.py` | Model providers: mock, Gemini (with fallback and Google Search grounding), Claude. |
-| `app/search.py` | Research sources: mock, none, Gemini search, old Google API. |
+| `app/search.py` | Research sources: mock, none, Tavily, Gemini search, old Google API. |
 | `app/channels.py` | Per-channel rules (length, subject, links). |
 | `app/assistant.py` | The chat assistant: understands requests, asks for missing details, answers from the trace. Never sends. |
 | `app/mailer.py` | Gmail sending over SMTP, used only after approval. |
