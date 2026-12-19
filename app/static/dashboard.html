@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Pipeline</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f4f5f8; --panel: #ffffff; --sunken: #f7f8fa; --ink: #161b26; --ink-2: #3d4555; --muted: #6b7385; --line: #e4e7ee; --line-2: #eef0f4;
+    --side: #ffffff; --side-ink: #3d4555; --side-hover: #f1f2f6; --side-active: #eef0ff;
+    --accent: #4f46e5; --accent-ink: #ffffff; --accent-soft: #eef0ff;
+    --ok: #15803d; --ok-soft: #e8f6ee; --fail: #c2410c; --fail-soft: #fdf0e7; --err: #be123c; --err-soft: #fdecef;
+    --run: #2563eb; --run-soft: #e9f0fe; --warn: #a16207; --warn-soft: #fbf4e2; --idle: #9aa1b0; --idle-soft: #f0f1f4;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .06);
+    --shadow-lg: 0 20px 50px rgba(16, 24, 40, .18);
+    --radius: 12px;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0e1117; --panel: #161b23; --sunken: #11151c; --ink: #e8ebf1; --ink-2: #c3c9d5; --muted: #8b93a5; --line: #262d39; --line-2: #1e242e;
+    --side: #12161d; --side-ink: #c3c9d5; --side-hover: #1b212b; --side-active: #23223f;
+    --accent: #8b87ff; --accent-ink: #0e1117; --accent-soft: #23223f;
+    --ok: #4ade80; --ok-soft: #12291c; --fail: #fb923c; --fail-soft: #2e1d10; --err: #fb7185; --err-soft: #2e1419;
+    --run: #60a5fa; --run-soft: #142338; --warn: #facc15; --warn-soft: #2a2410; --idle: #5d6576; --idle-soft: #1d222b;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3); --shadow-lg: 0 20px 50px rgba(0, 0, 0, .5);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  a { color: var(--accent); }
+  code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .92em; }
+  .muted { color: var(--muted); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  [hidden] { display: none !important; }
+
+  /* ---------- app shell ---------- */
+  .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100vh; }
+  .side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 16px 12px; gap: 14px; overflow: auto; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; padding: 2px 8px; }
+  .brand small { display: block; font-weight: 500; font-size: 11.5px; color: var(--muted); }
+  .logo { width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, var(--accent), #06b6d4); display: grid; place-items: center; color: #fff; flex: none; }
+  .nav { display: grid; gap: 2px; }
+  .nav-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 650; padding: 8px 10px 4px; }
+  .nav a { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; color: var(--side-ink); text-decoration: none; font-weight: 550; }
+  .nav a:hover { background: var(--side-hover); }
+  .nav a[aria-current="page"] { background: var(--side-active); color: var(--accent); }
+  .nav a .badge { margin-left: auto; font-size: 11px; padding: 0 7px; border-radius: 999px; background: var(--sunken); border: 1px solid var(--line); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .nav a .badge.live { background: var(--run-soft); color: var(--run); border-color: transparent; }
+  .side-foot { margin-top: auto; display: grid; gap: 10px; }
+  .sys { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 12px; display: grid; gap: 3px; background: var(--sunken); }
+  .sys .row { display: flex; justify-content: space-between; gap: 8px; }
+  .sys .row span:last-child { color: var(--ink); font-weight: 600; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sys .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 6px; }
+  .main { overflow: auto; min-width: 0; }
+  .tpl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; text-align: left; }
+  @media (max-width: 900px) { .tpl-grid { grid-template-columns: repeat(2, 1fr); } }
+  .tpl-grid button { display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; text-align: left; box-shadow: var(--shadow); }
+  .tpl-grid button:hover { border-color: var(--accent); }
+  .tpl-grid b { font-size: 13.5px; } .tpl-grid span { font-size: 12px; color: var(--muted); }
+  .tpl-pop { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); }
+  .tpl-pop button { border: 1px solid var(--line); background: var(--sunken); border-radius: 8px; padding: 5px 10px; font-size: 12.5px; cursor: pointer; }
+  .tpl-pop button:hover { border-color: var(--accent); color: var(--accent); }
+  .ccard { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
+  .ccard-h { padding: 9px 12px; background: var(--sunken); border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .ccard-b { padding: 10px 12px; display: grid; gap: 4px; font-size: 13px; }
+  .ccard-b .kvr { display: grid; grid-template-columns: 120px 1fr; gap: 8px; } .ccard-b .kvr span:first-child { color: var(--muted); }
+  .ccard-f { padding: 10px 12px; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .clist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+  .clist li { display: flex; gap: 8px; align-items: flex-start; } .clist .y { color: var(--ok); } .clist .n { color: var(--err); }
+  .view-head { display: flex; align-items: center; gap: 12px; padding: 18px 28px 0; }
+  .view-head h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+  .view-head p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .view-body { padding: 18px 28px 32px; max-width: 1480px; }
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100vh; }
+    .side { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 10px; border-right: 0; border-bottom: 1px solid var(--line); }
+    .nav { grid-auto-flow: column; } .nav-label, .side-foot .sys { display: none; } .side-foot { margin: 0 0 0 auto; grid-auto-flow: column; }
+    .view-head, .view-body { padding-left: 14px; padding-right: 14px; }
+  }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 9px; border: 1px solid transparent; font-weight: 600; cursor: pointer; transition: background .15s, border-color .15s, opacity .15s; white-space: nowrap; text-decoration: none; }
+  .btn-primary { background: var(--accent); color: var(--accent-ink); }
+  .btn-primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+  .btn-ghost { background: transparent; border-color: var(--line); color: var(--ink-2); }
+  .btn-ghost:hover { background: var(--sunken); }
+  .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
+  .btn-icon { width: 36px; padding: 0; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .s-APPROVED, .s-ok, .s-PASS { color: var(--ok); background: var(--ok-soft); }
+  .s-NEEDS_REVISION, .s-fail, .s-FAIL { color: var(--fail); background: var(--fail-soft); }
+  .s-REJECTED, .s-ERROR, .s-error { color: var(--err); background: var(--err-soft); }
+  .s-RUNNING, .s-running { color: var(--run); background: var(--run-soft); }
+  .s-RUNNING::before, .s-running::before { animation: pulse 1.2s ease-in-out infinite; }
+  .s-warning { color: var(--warn); background: var(--warn-soft); }
+  .s-pending { color: var(--idle); background: var(--idle-soft); }
+  @keyframes pulse { 50% { opacity: .25; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spin { animation: spin 1s linear infinite; }
+  .empty { padding: 36px 20px; text-align: center; color: var(--muted); }
+  .empty .big { font-size: 15px; color: var(--ink-2); font-weight: 600; margin-bottom: 4px; }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 650; font-size: 12px; color: #fff; flex: none; }
+
+  /* ---------- assistant ---------- */
+  .chat-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; height: 100vh; }
+  @media (max-width: 1200px) { .chat-layout { grid-template-columns: 1fr; height: auto; } .flow-panel { border-left: 0; border-top: 1px solid var(--line); } }
+  .chat-col { display: flex; flex-direction: column; min-height: 0; height: 100vh; }
+  @media (max-width: 860px) { .chat-col { height: calc(100vh - 60px); } }
+  .chat-head { display: flex; align-items: center; gap: 12px; padding: 16px 28px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .chat-head h1 { margin: 0; font-size: 17px; }
+  .chat-head p { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .chat-scroll { flex: 1; overflow: auto; padding: 24px 28px; }
+  .chat-inner { max-width: 820px; margin: 0 auto; display: grid; gap: 18px; }
+  .msg { display: flex; gap: 12px; align-items: flex-start; }
+  .msg .who { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .msg.bot .who { background: linear-gradient(135deg, var(--accent), #06b6d4); color: #fff; }
+  .msg.user { flex-direction: row-reverse; }
+  .msg.user .who { background: var(--ink); color: var(--panel); font-size: 12px; font-weight: 700; }
+  .bubble { max-width: min(640px, 100%); padding: 11px 15px; border-radius: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+  .msg.bot .bubble { background: var(--panel); border: 1px solid var(--line); border-top-left-radius: 4px; box-shadow: var(--shadow); }
+  .msg.user .bubble { background: var(--accent); color: var(--accent-ink); border-top-right-radius: 4px; white-space: pre-wrap; }
+  .bubble p { margin: 0 0 8px; } .bubble p:last-child { margin-bottom: 0; }
+  .bubble ul, .bubble ol { margin: 4px 0 8px; padding-left: 20px; } .bubble li { margin: 2px 0; }
+  .bubble blockquote { margin: 6px 0; padding: 4px 10px; border-left: 3px solid var(--line); color: var(--ink-2); }
+  .bubble code { background: var(--sunken); border: 1px solid var(--line); padding: 0 5px; border-radius: 5px; }
+  .bubble code.runlink { cursor: pointer; color: var(--accent); }
+  .bubble .time { display: block; font-size: 11px; color: var(--muted); margin-top: 6px; }
+  .msg.user .bubble .time { color: color-mix(in srgb, var(--accent-ink) 70%, transparent); }
+  .typing { display: inline-flex; gap: 4px; padding: 4px 0; } .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: pulse 1s infinite; }
+  .typing span:nth-child(2) { animation-delay: .15s; } .typing span:nth-child(3) { animation-delay: .3s; }
+  .mini-run { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--sunken); display: grid; gap: 8px; }
+  .mini-run .top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .mini-run .top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini-steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .mini-steps div { font-size: 11px; color: var(--muted); display: grid; gap: 4px; }
+  .mini-steps i { height: 4px; border-radius: 2px; background: var(--idle-soft); display: block; }
+  .mini-steps .ok i { background: var(--ok); } .mini-steps .fail i { background: var(--fail); } .mini-steps .error i { background: var(--err); }
+  .mini-steps .running i { background: var(--run); animation: pulse 1s infinite; } .mini-steps .running { color: var(--run); font-weight: 600; }
+  .preview { white-space: pre-wrap; font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--ink-2); max-height: 260px; overflow: auto; }
+  .welcome { text-align: center; padding: 24px 0 8px; }
+  .welcome .logo { width: 52px; height: 52px; border-radius: 14px; margin: 0 auto 14px; }
+  .welcome h2 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.01em; }
+  .welcome p { margin: 0 auto; color: var(--muted); max-width: 520px; }
+  .starter { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 22px; text-align: left; }
+  @media (max-width: 640px) { .starter { grid-template-columns: 1fr; } }
+  .starter button { display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; text-align: left; box-shadow: var(--shadow); }
+  .starter button:hover { border-color: var(--accent); }
+  .starter b { font-size: 13.5px; } .starter span { font-size: 12.5px; color: var(--muted); }
+  .composer-wrap { padding: 12px 28px 18px; background: linear-gradient(transparent, var(--bg) 30%); }
+  .composer-inner { max-width: 820px; margin: 0 auto; display: grid; gap: 8px; }
+  .sugs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .sugs button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 12px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
+  .sugs button:hover { border-color: var(--accent); color: var(--accent); }
+  .composer { display: flex; align-items: flex-end; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: var(--shadow); }
+  .composer:focus-within { border-color: var(--accent); }
+  .composer textarea { overflow: hidden; flex: 1; border: 0; outline: 0; resize: none; background: transparent; max-height: 180px; min-height: 24px; padding: 6px 0; line-height: 1.5; }
+  .composer .btn { height: 34px; width: 34px; padding: 0; border-radius: 9px; }
+  .draft-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .draft-bar .tag { background: var(--accent-soft); color: var(--accent); padding: 1px 8px; border-radius: 6px; font-weight: 600; }
+  .hint-line { font-size: 11.5px; color: var(--muted); text-align: center; }
+
+  .flow-panel { border-left: 1px solid var(--line); background: var(--panel); overflow: auto; height: 100vh; display: flex; flex-direction: column; }
+  @media (max-width: 1200px) { .flow-panel { height: auto; } }
+  .fp-head { padding: 16px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+  .fp-head h2 { margin: 0; font-size: 14px; flex: 1; }
+  .fp-body { padding: 16px 18px; display: grid; gap: 16px; align-content: start; }
+  .fp-run { display: flex; gap: 10px; align-items: center; }
+  .fp-run .t { flex: 1; min-width: 0; } .fp-run .t b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fp-run .t span { font-size: 12px; color: var(--muted); }
+  .vsteps { display: grid; }
+  .vstep { display: grid; grid-template-columns: 32px 1fr; gap: 10px; }
+  .vstep .rail { display: grid; justify-items: center; grid-template-rows: 32px 1fr; }
+  .vstep .ring { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--line); background: var(--panel); color: var(--idle); }
+  .vstep .line { width: 2px; background: var(--line); min-height: 12px; }
+  .vstep:last-child .line { background: transparent; }
+  .vstep.ok .ring { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+  .vstep.fail .ring { border-color: var(--fail); background: var(--fail-soft); color: var(--fail); }
+  .vstep.error .ring { border-color: var(--err); background: var(--err-soft); color: var(--err); }
+  .vstep.running .ring { border-color: var(--run); background: var(--run-soft); color: var(--run); }
+  .vstep.running .ring svg { animation: spin 1s linear infinite; }
+  .vstep.ok .line { background: color-mix(in srgb, var(--ok) 50%, var(--line)); }
+  .vstep .c { padding: 4px 0 14px; min-width: 0; }
+  .vstep .c b { font-size: 13px; } .vstep .c .layer { font-size: 11px; color: var(--muted); margin-left: 6px; }
+  .vstep .c .s { font-size: 12.5px; color: var(--ink-2); } .vstep .c .m { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .recent { display: grid; gap: 2px; }
+  .recent button { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; border: 0; background: none; cursor: pointer; text-align: left; font-size: 13px; }
+  .recent button:hover { background: var(--sunken); } .recent button[aria-current="true"] { background: var(--accent-soft); }
+  .recent button span.n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fp-sub { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 650; }
+
+  /* ---------- runs ---------- */
+  .workspace { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 1060px) { .workspace { grid-template-columns: 1fr; } }
+  .list-card { position: sticky; top: 16px; display: flex; flex-direction: column; max-height: calc(100vh - 110px); overflow: hidden; }
+  .list-tools { padding: 12px; display: grid; gap: 8px; border-bottom: 1px solid var(--line); }
+  .search { width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); }
+  .filters { display: flex; gap: 4px; flex-wrap: wrap; }
+  .filter { border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); border-radius: 999px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+  .filter[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .run-list { overflow: auto; padding: 6px; }
+  .run-item { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px; border-radius: 10px; cursor: pointer; border: 1px solid transparent; }
+  .run-item:hover { background: var(--sunken); }
+  .run-item[aria-current="true"] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+  .run-item .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .run-item .meta { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; white-space: nowrap; overflow: hidden; }
+  .run-item .right { display: grid; justify-items: end; gap: 4px; }
+  .run-item .dur { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .detail { display: grid; gap: 16px; }
+  .detail-head { padding: 18px 20px; display: grid; gap: 14px; }
+  .dh-top { display: flex; align-items: flex-start; gap: 14px; }
+  .dh-top .avatar { width: 44px; height: 44px; font-size: 15px; }
+  .dh-title { flex: 1; min-width: 0; }
+  .dh-title h2 { margin: 0; font-size: 19px; }
+  .dh-title .sub { color: var(--muted); font-size: 12.5px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .stats > div { padding: 10px 14px; border-right: 1px solid var(--line); }
+  .stats > div:last-child { border-right: 0; }
+  .stats .label { color: var(--muted); font-size: 11.5px; }
+  .stats .value { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .callout { display: flex; gap: 10px; padding: 12px 14px; border-radius: 10px; font-size: 13.5px; color: var(--ink) !important; }
+  .callout svg { flex: none; margin-top: 2px; }
+  .callout.s-APPROVED svg { color: var(--ok); } .callout.s-NEEDS_REVISION svg { color: var(--fail); }
+  .callout.s-REJECTED svg, .callout.s-ERROR svg { color: var(--err); } .callout.s-RUNNING svg { color: var(--run); }
+  .callout b { display: block; margin-bottom: 2px; }
+  .stepper { display: grid; grid-template-columns: repeat(5, 1fr); }
+  .node { position: relative; display: grid; justify-items: center; text-align: center; gap: 5px; padding: 0 6px; }
+  .node::after { content: ""; position: absolute; top: 17px; left: calc(50% + 22px); right: calc(-50% + 22px); height: 2px; background: var(--line); }
+  .node:last-child::after { display: none; }
+  .node.done::after { background: color-mix(in srgb, var(--ok) 55%, var(--line)); }
+  .node .ring { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--line); background: var(--panel); color: var(--idle); }
+  .node.ok .ring { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+  .node.fail .ring { border-color: var(--fail); background: var(--fail-soft); color: var(--fail); }
+  .node.error .ring { border-color: var(--err); background: var(--err-soft); color: var(--err); }
+  .node.running .ring { border-color: var(--run); background: var(--run-soft); color: var(--run); }
+  .node.running .ring svg { animation: spin 1s linear infinite; }
+  .node .name { font-weight: 600; font-size: 13px; } .node .layer { font-size: 11px; color: var(--muted); }
+  .node .nmeta { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .grid-detail { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 1320px) { .grid-detail { grid-template-columns: 1fr; } }
+  .section { padding: 16px 18px; }
+  .section-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .section-h h3 { margin: 0; font-size: 13.5px; font-weight: 650; }
+  .section-h .hint { color: var(--muted); font-size: 12px; }
+  .stack { display: grid; gap: 16px; }
+  .email { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .email-head { padding: 10px 14px; background: var(--sunken); border-bottom: 1px solid var(--line); display: grid; gap: 2px; font-size: 13px; }
+  .email-head .k { color: var(--muted); display: inline-block; width: 58px; }
+  .email-body { padding: 16px; white-space: pre-wrap; line-height: 1.6; color: var(--ink-2); }
+  .chat-prev { background: var(--sunken); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .chat-prev .b { max-width: 88%; margin-left: auto; background: var(--accent); color: var(--accent-ink); padding: 10px 14px; border-radius: 16px 16px 4px 16px; white-space: pre-wrap; }
+  .msg-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; color: var(--muted); font-size: 12px; }
+  .scores { display: grid; gap: 10px; }
+  .score { display: grid; grid-template-columns: 112px 1fr 34px; align-items: center; gap: 10px; font-size: 13px; }
+  .score .track { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; }
+  .score .track span { height: 8px; border-radius: 2px; background: var(--idle-soft); }
+  .score .track span.on { background: var(--ok); } .score.low .track span.on { background: var(--fail); }
+  .score .v { text-align: right; font-weight: 650; }
+  .issues { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .issues li { display: grid; grid-template-columns: auto 1fr; gap: 10px; font-size: 13px; }
+  .checks { display: flex; flex-wrap: wrap; gap: 6px; }
+  .check { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; background: var(--sunken); border: 1px solid var(--line); color: var(--ink-2); }
+  .check::before { content: "✓ "; color: var(--ok); font-weight: 700; }
+  .field { display: grid; gap: 5px; font-size: 12.5px; font-weight: 550; color: var(--ink-2); }
+  .field input, .field textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-weight: 400; }
+  .field textarea { min-height: 72px; resize: vertical; }
+  .field .help { font-weight: 400; color: var(--muted); font-size: 11.5px; }
+  .confirm { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--ink-2); }
+  .confirm input { margin-top: 3px; accent-color: var(--accent); }
+  .findings { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  .findings li { font-size: 13px; padding-left: 12px; border-left: 2px solid var(--line); }
+  .src-tag { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); margin-left: 4px; }
+  .sources { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; font-size: 12.5px; }
+  .sources a { font-weight: 600; text-decoration: none; }
+  details > summary { cursor: pointer; list-style: none; } details > summary::-webkit-details-marker { display: none; }
+  .link-sum { color: var(--accent); font-size: 12.5px; font-weight: 600; }
+  .chev { display: inline-block; transition: transform .15s; } details[open] > summary .chev { transform: rotate(90deg); }
+  .tl-item { display: grid; grid-template-columns: 22px 1fr; gap: 10px; }
+  .tl-rail { display: grid; justify-items: center; grid-template-rows: 14px 1fr; }
+  .tl-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; background: var(--idle); }
+  .tl-dot.ok { background: var(--ok); } .tl-dot.fail { background: var(--fail); } .tl-dot.error { background: var(--err); }
+  .tl-line { width: 2px; background: var(--line); } .tl-item:last-child .tl-line { background: transparent; }
+  .tl-body { padding-bottom: 14px; min-width: 0; }
+  .tl-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+  .tl-sum { font-size: 13px; color: var(--ink-2); }
+  .tl-meta { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0 0; font-size: 11.5px; max-height: 340px; overflow: auto; }
+
+  /* ---------- overview ---------- */
+  .kpis { display: grid; grid-template-columns: 1.6fr repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, 1fr); } .kpis .kpi-wide { grid-column: 1 / -1; } }
+  .kpi { padding: 14px 16px; display: grid; gap: 4px; align-content: start; }
+  .kpi .label { color: var(--muted); font-size: 12px; font-weight: 500; }
+  .kpi .value { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .kpi .sub { color: var(--muted); font-size: 12px; }
+  .segbar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--idle-soft); margin-top: 6px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12px; color: var(--ink-2); }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+  .insights { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 1100px) { .insights { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line-2); }
+  th { color: var(--muted); font-weight: 550; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; }
+  td.r, th.r { text-align: right; } tbody tr:last-child td { border-bottom: 0; }
+  .hbar { height: 6px; border-radius: 999px; background: var(--idle-soft); overflow: hidden; min-width: 80px; }
+  .hbar span { display: block; height: 100%; background: var(--accent); }
+  .rank { display: grid; gap: 12px; }
+  .rank-row { display: grid; gap: 5px; font-size: 13px; }
+  .rank-row .top { display: flex; justify-content: space-between; gap: 12px; }
+  .rank-row .hbar span { background: var(--fail); }
+
+  /* ---------- settings ---------- */
+  .settings { display: grid; grid-template-columns: minmax(0, 760px); gap: 16px; }
+  @media (max-width: 1000px) { .settings { grid-template-columns: 1fr; } }
+  .kv { display: grid; grid-template-columns: 160px 1fr; gap: 0; font-size: 13px; }
+  .kv div { padding: 9px 0; border-bottom: 1px solid var(--line-2); } .kv div:nth-child(odd) { color: var(--muted); }
+  .kv div:nth-last-child(-n+2) { border-bottom: 0; }
+  .layers { display: grid; gap: 12px; }
+  .layer-card { display: grid; grid-template-columns: 36px 1fr; gap: 12px; font-size: 13px; }
+  .layer-card .ic { width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; }
+  .layer-card b { display: block; }
+
+  /* ---------- drawer ---------- */
+  .scrim { position: fixed; inset: 0; background: rgba(10, 14, 22, .45); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 40; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); background: var(--panel); box-shadow: var(--shadow-lg); transform: translateX(100%); transition: transform .25s ease; z-index: 50; display: flex; flex-direction: column; }
+  body.drawer-open .scrim { opacity: 1; pointer-events: auto; } body.drawer-open .drawer { transform: none; }
+  .drawer-head { padding: 18px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: flex-start; gap: 12px; }
+  .drawer-head h2 { margin: 0; font-size: 17px; } .drawer-head p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+  .drawer-body { padding: 18px 20px; overflow: auto; flex: 1; display: grid; gap: 18px; align-content: start; }
+  .drawer-foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+  .fieldset { display: grid; gap: 12px; }
+  .legend-t { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 650; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } @media (max-width: 520px) { .row2 { grid-template-columns: 1fr; } }
+  .seg { display: inline-grid; grid-auto-flow: column; background: var(--sunken); border: 1px solid var(--line); border-radius: 9px; padding: 3px; gap: 3px; justify-self: start; }
+  .seg button { border: 0; background: transparent; padding: 6px 14px; border-radius: 6px; font-weight: 600; color: var(--muted); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  .seg button[aria-pressed="true"] { background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12.5px; color: var(--muted); }
+  .presets button { border: 1px dashed var(--line); background: none; border-radius: 999px; padding: 2px 10px; font-size: 12px; color: var(--ink-2); cursor: pointer; }
+  .presets button:hover { border-color: var(--accent); color: var(--accent); }
+  .toasts { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 60; }
+  .toast { background: var(--ink); color: var(--panel); padding: 10px 16px; border-radius: 10px; box-shadow: var(--shadow-lg); font-size: 13px; }
+  .toast.bad { background: var(--err); color: #fff; }
+  @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-gavel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 13-7.5 7.5a2.1 2.1 0 0 1-3-3L11 10"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="i-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3v18h18"/><path d="M7 15v2M12 10v7M17 6v11"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7M10 14 21 3M21 14v7H3V3h7"/></symbol>
+</svg>
+
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="logo"><svg width="17" height="17"><use href="#i-shield"/></svg></span><div>Agent Pipeline<small>3-layer verification</small></div></div>
+    <a class="btn btn-primary" id="newBtn" href="#/chat/new"><svg width="16" height="16"><use href="#i-plus"/></svg>New request</a>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-label">Workspace</div>
+      <a href="#/chat" data-view="chat"><svg width="17" height="17"><use href="#i-chat"/></svg>Assistant</a>
+      <a href="#/runs" data-view="runs"><svg width="17" height="17"><use href="#i-list"/></svg>Runs<span class="badge" id="navRuns">0</span></a>
+      <a href="#/overview" data-view="overview"><svg width="17" height="17"><use href="#i-chart"/></svg>Overview</a>
+      <div class="nav-label">Help</div>
+      <a href="#/settings" data-view="settings"><svg width="17" height="17"><use href="#i-info"/></svg>How it works</a>
+    </nav>
+    <div class="side-foot">
+      <div class="sys" id="sys"></div>
+      <button class="btn btn-ghost" id="theme" aria-label="Toggle theme"><svg width="16" height="16"><use href="#i-moon"/></svg><span>Dark mode</span></button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- Assistant -->
+    <section id="view-chat" class="chat-layout" hidden>
+      <div class="chat-col">
+        <div class="chat-head">
+          <div style="flex:1"><h1>Assistant</h1><p>Ask for a message, or ask what the agents are doing.</p></div>
+          <button class="btn btn-ghost btn-sm" id="clearChat" title="Clear conversation"><svg width="13" height="13"><use href="#i-trash"/></svg>Clear</button>
+        </div>
+        <div class="chat-scroll" id="chatScroll"><div class="chat-inner" id="chat"></div></div>
+        <div class="composer-wrap"><div class="composer-inner">
+          <div class="draft-bar" id="draftBar" hidden></div>
+          <div id="tplPop" hidden></div>
+          <div class="sugs" id="sugs"></div>
+          <form class="composer" id="composer">
+            <label class="sr" for="chatInput">Message</label>
+            <textarea id="chatInput" rows="1" placeholder="Tell me what to send, e.g. Write an email to Priya at Northwind introducing our tutoring service"></textarea>
+            <button class="btn btn-primary" id="chatSend" aria-label="Send"><svg width="16" height="16"><use href="#i-send"/></svg></button>
+          </form>
+          <div class="hint-line">Enter to send · Shift+Enter for a new line · Nothing is sent without your approval</div>
+        </div></div>
+      </div>
+      <aside class="flow-panel">
+        <div class="fp-head"><h2>Live flow</h2><a class="btn btn-ghost btn-sm" id="fpOpen" href="#/runs">Details <svg width="12" height="12"><use href="#i-ext"/></svg></a></div>
+        <div class="fp-body" id="flow"></div>
+      </aside>
+    </section>
+
+    <!-- Runs -->
+    <section id="view-runs" hidden>
+      <div class="view-head"><div style="flex:1"><h1>Runs</h1><p>Every request and how it moved through research, checks and review.</p></div><a class="btn btn-ghost btn-sm" href="/api/runs.csv" download><svg width="13" height="13"><use href="#i-ext"/></svg>Export to spreadsheet</a></div>
+      <div class="view-body workspace">
+        <aside class="card list-card">
+          <div class="list-tools">
+            <label class="sr" for="q">Search runs</label>
+            <input class="search" id="q" placeholder="Search recipient or run id" autocomplete="off">
+            <div class="filters" id="filters"></div>
+          </div>
+          <div class="run-list" id="runs" role="list"></div>
+        </aside>
+        <div id="detail" class="detail"></div>
+      </div>
+    </section>
+
+    <!-- Overview -->
+    <section id="view-overview" hidden>
+      <div class="view-head"><div style="flex:1"><h1>Overview</h1><p>Totals, agent performance and why messages were stopped.</p></div><a class="btn btn-ghost btn-sm" href="/api/runs.csv" download><svg width="13" height="13"><use href="#i-ext"/></svg>Export to spreadsheet</a></div>
+      <div class="view-body">
+        <div class="kpis" id="kpis"></div>
+        <div class="insights">
+          <div class="card section">
+            <div class="section-h"><h3>Agent performance</h3><span class="hint">All executions, including revisions</span></div>
+            <div style="overflow:auto"><table><thead><tr><th>Agent</th><th class="r">Runs</th><th class="r">OK</th><th class="r">Fail</th><th class="r">Error</th><th class="r">Avg time</th><th>Share of time</th><th class="r">Tokens</th><th class="r">Cost</th></tr></thead><tbody id="agents"></tbody></table></div>
+          </div>
+          <div class="stack">
+            <div class="card section"><div class="section-h"><h3>Why messages were stopped</h3></div><div class="rank" id="reasons"></div></div>
+            <div class="card section"><div class="section-h"><h3>Validation errors by code</h3></div><div class="rank" id="codes"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section id="view-settings" hidden>
+      <div class="view-head"><div><h1>How it works</h1><p>What happens to a message between your request and sending it.</p></div></div>
+      <div class="view-body settings">
+        <div class="card section"><div class="section-h"><h3>How the pipeline works</h3></div>
+          <div class="layers">
+            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-chat"/></svg></span><div><b>You ask</b>Write one line in the assistant, or pick a template. It fills in the details, asks for anything missing and shows you what it understood before anything runs.</div></div>
+            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-search"/></svg></span><div><b>1 · Research</b>Looks up the recipient and keeps only facts it can point to a source for.</div></div>
+            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-pen"/></svg></span><div><b>2 · Writer</b>Drafts a personal message that fits the channel (email or chat).</div></div>
+            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-shield"/></svg></span><div><b>3 · Rule check</b>Fixed checks: right names, valid email, sensible length, no placeholders, no made-up facts, links or numbers.</div></div>
+            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-search"/></svg></span><div><b>4 · Fact check</b>Compares every claim with the source it cites, and flags anything said about the recipient without a source.</div></div>
+            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-gavel"/></svg></span><div><b>5 · Quality review</b>Scores relevance, personal touch, clarity and fit, then approves it, asks for a rewrite, or rejects it.</div></div>
+            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-redo"/></svg></span><div><b>Rewrites</b>If a check fails, the writer gets the feedback and tries again, a limited number of times.</div></div>
+            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-send"/></svg></span><div><b>You approve</b>Nothing is sent until you read the approved message and confirm. With email sending set up, it then goes out from your Gmail account; otherwise it is saved to a local outbox.</div></div>
+          </div>
+        </div>
+        <div class="card section"><div class="section-h"><h3>Turn on email sending (Gmail)</h3><span class="hint" id="mailState"></span></div>
+          <ol style="margin:0;padding-left:20px;font-size:13px;display:grid;gap:6px;color:var(--ink-2)">
+            <li>Turn on <b>2-Step Verification</b> for your Google account.</li>
+            <li>Create an <b>App Password</b>: Google Account → Security → App passwords. Your normal password won't work.</li>
+            <li>Add two lines to the project's <code>.env</code> file yourself: <code>SMTP_USER=you@gmail.com</code> and <code>SMTP_PASSWORD=</code> followed by the app password.</li>
+            <li>Restart the server. The sidebar will say “Email sending is on”.</li>
+          </ol></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const icon = (id, s = 16) => `<svg width="${s}" height="${s}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const fmtInt = (v) => Number(v || 0).toLocaleString();
+const fmtUsd = (v) => { v = Number(v || 0); return v === 0 ? "$0" : v < 0.01 ? "$" + v.toFixed(4) : "$" + v.toFixed(2); };
+const fmtMs = (ms) => { ms = Number(ms || 0); if (ms < 1000) return Math.round(ms) + " ms"; const s = ms / 1000; if (s < 60) return s.toFixed(s < 10 ? 1 : 0) + " s"; return Math.floor(s / 60) + "m " + String(Math.round(s % 60)).padStart(2, "0") + "s"; };
+const ago = (iso) => { const d = (Date.now() - new Date(iso)) / 1000; if (d < 45) return "just now"; if (d < 3600) return Math.round(d / 60) + " min ago"; if (d < 86400) return Math.round(d / 3600) + " h ago"; return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }); };
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const STATUS_LABEL = { APPROVED: "Approved", REJECTED: "Rejected", NEEDS_REVISION: "Needs review", ERROR: "Error", RUNNING: "Running", ok: "Passed", fail: "Failed", error: "Error", PASS: "Pass", FAIL: "Fail" };
+const pill = (s, label) => `<span class="pill s-${esc(s)}">${esc(label || STATUS_LABEL[s] || s)}</span>`;
+const initials = (n) => String(n || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+const hue = (n) => { let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const avatar = (n) => `<span class="avatar" style="background:hsl(${hue(n)} 55% 48%)">${esc(initials(n))}</span>`;
+const safeUrl = (u) => /^https?:\/\//i.test(u || "") ? u : "#";
+const elapsedOf = (r) => r.status === "RUNNING" ? Date.now() - new Date(r.created_at) : r.total_ms;
+
+const AGENTS = [
+  { key: "research", name: "Research", layer: "finds facts", icon: "search" },
+  { key: "writer", name: "Writer", layer: "drafts", icon: "pen" },
+  { key: "schema_validator", name: "Rule check", layer: "verifies", icon: "shield" },
+  { key: "fact_checker", name: "Fact check", layer: "matches sources", icon: "search" },
+  { key: "quality_judge", name: "Quality review", layer: "decides", icon: "gavel" },
+];
+function friendly(s) {
+  const t = String(s.summary || ""), o = s.output || {};
+  if (s.status === "error") return "Stopped by an error: " + t;
+  if (s.agent === "research") { const f = (o.findings || []).length, n = (o.sources || []).length; return n ? `Found ${f} useful fact${f === 1 ? "" : "s"} from ${n} source${n === 1 ? "" : "s"}` : "No outside facts found; the message will stick to what you gave"; }
+  if (s.agent === "writer") return s.attempt > 1 ? `Rewrote the message (try ${s.attempt}) using the feedback` : "Wrote the first draft";
+  if (s.agent === "schema_validator") { const e = (o.errors || []).length, w = (o.warnings || []).length;
+    return s.status === "ok" ? `All checks passed${w ? `, ${w} small suggestion${w === 1 ? "" : "s"}` : ""}` : `${e} problem${e === 1 ? "" : "s"} found: ${(o.errors || []).map((x) => CHECK_LABEL[codeCheck(x.code)]?.toLowerCase() || x.code).slice(0, 2).join("; ")}`; }
+  if (s.agent === "fact_checker") { const c = o.claims || [], ok = c.filter((x) => x.verdict === "supported").length, bad = (o.errors || []).length;
+    return s.status === "ok" ? (c.length ? `All ${c.length} claim${c.length === 1 ? "" : "s"} match${c.length === 1 ? "es" : ""} ${c.length === 1 ? "its source" : "their sources"}` : "No factual claims to check") + ((o.warnings || []).length ? `, ${o.warnings.length} couldn't be fully confirmed` : "")
+      : `${bad} statement${bad === 1 ? "" : "s"} not backed by the sources (${ok}/${c.length} claims matched)`; }
+  if (s.agent === "quality_judge") return (o.explanation || t.replace(/^[A-Z_]+:\s*/, ""));
+  return t;
+}
+const avgScore = (q) => { const v = Object.values(q.scores || {}); return v.length ? (v.reduce((a, b) => a + b, 0) / v.length).toFixed(1) : "–"; };
+const CHECK_LABEL = { json_schema: "Message structure is complete", required_fields: "Nothing important is missing", recipient_email: "Recipient email is valid", names: "Names are correct", length: "Length fits the channel", placeholders: "No leftover placeholders", urls: "Links are real sources", claims_supported: "Every claim is backed by research", figures_supported: "No made-up numbers", style_smells: "Not generic or repetitive" };
+const FIELD_LABEL = { channel: "Channel", recipient_name: "To", recipient_email: "Email", recipient_org: "Organisation", recipient_role: "Role", sender_name: "From", sender_org: "Your organisation", purpose: "Goal", tone: "Tone", preferences: "Extra wishes" };
+const TEMPLATES = [
+  { t: "Introduce our service", d: "Sales outreach email", text: "Write an email to [name] ([email]) at [company] introducing our [service]. I'm [your name] from [your company]." },
+  { t: "Follow up after a meeting", d: "Friendly follow-up email", text: "Write a follow-up email to [name] ([email]) thanking them for the meeting and proposing next steps. I'm [your name]." },
+  { t: "Reschedule a session", d: "Short chat message", text: "Write a chat message to [name] saying their session has moved to [day and time]. From [your name]." },
+  { t: "Payment reminder", d: "Polite email", text: "Write a polite email to [name] ([email]) reminding them that invoice [number] is due on [date]. I'm [your name] from [your company]." },
+  { t: "Invite to an event", d: "Warm invitation email", text: "Write an email to [name] ([email]) inviting them to our [event] on [date]. I'm [your name] from [your company]." },
+  { t: "Thank a customer", d: "Short chat message", text: "Write a chat message to [name] thanking them for [what they did]. From [your name]." },
+];
+const AGENT_NAME = Object.fromEntries(AGENTS.map((a) => [a.key, a.name]));
+const SCORE_LABEL = { relevance: "Relevance", personalization: "Personalisation", clarity: "Clarity", channel_fit: "Channel fit" };
+const state = { view: "chat", runs: [], selected: null, filter: "all", q: "", detailSig: "", statsSig: "", flowRun: null, flowSig: "", cfg: null, runCache: {} };
+
+async function getJSON(url, opts) {
+  const r = await fetch(url, opts);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail ? (typeof body.detail === "string" ? body.detail : body.detail.map?.((d) => d.msg).join("; ") || JSON.stringify(body.detail)) : r.statusText);
+  return body;
+}
+const postJSON = (url, data) => getJSON(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+function toast(msg, bad = false) { const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = msg; $("#toasts").append(t); setTimeout(() => t.remove(), 3800); }
+
+/* ---------- theme ---------- */
+function applyTheme(t) { document.documentElement.dataset.theme = t; $("#theme").innerHTML = icon(t === "dark" ? "sun" : "moon") + `<span>${t === "dark" ? "Light" : "Dark"} mode</span>`; }
+applyTheme(localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+$("#theme").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; localStorage.setItem("theme", t); applyTheme(t); };
+
+/* ---------- routing ---------- */
+function route() {
+  const [, view = "chat", id] = (location.hash || "#/chat").match(/^#\/(\w+)(?:\/([\w-]+))?/) || [];
+  state.view = ["chat", "runs", "overview", "settings"].includes(view) ? view : "chat";
+  $$(".main > section").forEach((s) => s.hidden = s.id !== "view-" + state.view);
+  $$(".nav a").forEach((a) => a.setAttribute("aria-current", a.dataset.view === state.view ? "page" : "false"));
+  document.title = { chat: "Assistant", runs: "Runs", overview: "Overview", settings: "How it works" }[state.view] + " · Agent Pipeline";
+  if (state.view === "runs" && id && id !== state.selected) { state.selected = id; state.detailSig = ""; }
+  if (state.view === "chat") {
+    if (id === "new") { chat.showTpl = chat.msgs.length > 0; renderChat(); history.replaceState(null, "", "#/chat"); }
+    setTimeout(() => $("#chatInput").focus(), 0);
+  }
+  refresh();
+}
+addEventListener("hashchange", route);
+const openRun = (id) => { location.hash = "#/runs/" + id; };
+
+/* ---------- config ---------- */
+async function loadConfig() {
+  const c = state.cfg = await getJSON("/api/config");
+  if (localStorage.getItem("data_id") !== c.data_id) {
+    // a fresh database: old chat messages would point at runs that no longer exist
+    ["chat.msgs", "chat.draft", "chat.announced", "profile"].forEach((k) => localStorage.removeItem(k));
+    localStorage.setItem("data_id", c.data_id);
+    chat.msgs = []; chat.draft = {}; chat.announced = new Set();
+    for (const k of Object.keys(profile)) delete profile[k];
+    renderChat();
+  }
+  const demo = c.llm_provider === "mock";
+  $("#mailState").textContent = c.email_sending ? "On" : "Off";
+  $("#sys").innerHTML = `<div class="row"><span><span class="dot"></span><b>All agents ready</b></span><span></span></div><div class="muted">${demo ? "Demo mode: sample answers, no AI calls" : "Connected to the AI service"}</div><div class="muted">${c.search_status === "unavailable" ? "Research: off (Google search needs Gemini billing)" : { gemini: c.search_status === "ok" ? "Research: live Google search" : "Research: Google search", google: "Research: live Google search", mock: "Research: sample data only" }[c.search_provider] || ""}</div><div class="muted">${c.email_sending ? "Email sending is on" : "Email sending is off (outbox only)"}</div>`;
+}
+
+/* ============ ASSISTANT ============ */
+const chat = { msgs: JSON.parse(localStorage.getItem("chat.msgs") || "[]"), draft: JSON.parse(localStorage.getItem("chat.draft") || "{}"), busy: false, announced: new Set(JSON.parse(localStorage.getItem("chat.announced") || "[]")), showTpl: false };
+const profile = JSON.parse(localStorage.getItem("profile") || "{}");
+const saveChat = () => { localStorage.setItem("chat.msgs", JSON.stringify(chat.msgs.slice(-80))); localStorage.setItem("chat.draft", JSON.stringify(chat.draft)); localStorage.setItem("chat.announced", JSON.stringify([...chat.announced].slice(-200))); };
+function md(text) {
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|\W)_(.+?)_(?=\W|$)/g, "$1<i>$2</i>")
+    .replace(/`([0-9a-f]{12})`/g, '<code class="runlink" data-run="$1" title="Open run">open</code>').replace(/`(.+?)`/g, "<code>$1</code>");
+  const out = []; let list = null;
+  for (const line of String(text).split("\n")) {
+    const ul = line.match(/^\s*[-*] (.*)/), ol = line.match(/^\s*\d+\. (.*)/), q = line.match(/^> (.*)/);
+    const kind = ul ? "ul" : ol ? "ol" : null;
+    if (list && list.kind !== kind) { out.push(`</${list.kind}>`); list = null; }
+    if (kind) { if (!list) { list = { kind }; out.push(`<${kind}>`); } out.push(`<li>${inline((ul || ol)[1])}</li>`); }
+    else if (q) out.push(`<blockquote>${inline(q[1])}</blockquote>`);
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (list) out.push(`</${list.kind}>`);
+  return out.join("");
+}
+const tplButtons = (cls) => `<div class="${cls}">${TEMPLATES.map((t, i) => `<button data-tpl="${i}"><b>${esc(t.t)}</b>${cls === "tpl-grid" ? `<span>${esc(t.d)}</span>` : ""}</button>`).join("")}</div>`;
+function useTemplate(i) {
+  const t = TEMPLATES[i]; let text = t.text;
+  if (profile.sender_name) text = text.replace("[your name]", profile.sender_name);
+  if (profile.sender_org) text = text.replace("[your company]", profile.sender_org);
+  const ta = $("#chatInput"); ta.value = text; autosize(); ta.focus();
+  const m = text.indexOf("["); if (m >= 0) ta.setSelectionRange(m, text.indexOf("]", m) + 1);
+  chat.showTpl = false; renderChat();
+}
+function confirmCard(m) {
+  const c = m.confirm;
+  const rows = Object.keys(FIELD_LABEL).filter((k) => c[k] && (!Array.isArray(c[k]) || c[k].length))
+    .map((k) => `<div class="kvr"><span>${FIELD_LABEL[k]}</span><span>${esc(Array.isArray(c[k]) ? c[k].join("; ") : c[k])}</span></div>`).join("");
+  const foot = m.started ? `${icon("check", 14)} Sent to the agents. <a href="#/runs/${esc(m.started)}">Open</a>`
+    : m.superseded ? "Replaced by the updated request below."
+    : `<button class="btn btn-primary btn-sm" data-start="${m.ts}">${icon("send", 13)}Run the agents</button><span>or type what to change</span>`;
+  return `<div class="ccard"><div class="ccard-h">${icon("list", 13)}Request to check</div><div class="ccard-b">${rows}</div><div class="ccard-f">${foot}</div></div>`;
+}
+function resultCard(m) {
+  const r = state.runCache[m.result]; if (!r) return "";
+  const v = r.validation, failed = new Set((v?.errors || []).map((e) => e.code));
+  const fc = r.factcheck;
+  const factLine = fc ? `<li><span class="${fc.status === "PASS" ? "y" : "n"}">${icon(fc.status === "PASS" ? "check" : "x", 14)}</span>${fc.status === "PASS" ? (fc.claims.length ? `Every claim matches its source (${fc.claims.length} checked)` : "No unbacked statements about the recipient") : "Some statements aren't backed by their sources"}</li>` : "";
+  const checks = (v?.checks_run || []).filter((c) => c !== "style_smells").map((c) => `<li><span class="${failed.size && [...failed].some((f) => codeCheck(f) === c) ? "n" : "y"}">${icon([...failed].some((f) => codeCheck(f) === c) ? "x" : "check", 14)}</span>${esc(CHECK_LABEL[c] || c.replace(/_/g, " "))}</li>`).join("");
+  const q = r.quality;
+  const quality = q ? Object.entries(SCORE_LABEL).map(([k, l]) => `${l} ${q.scores[k]}/5`).join(" · ") : "";
+  const d = r.draft;
+  const preview = d ? [d.subject ? "Subject: " + d.subject : "", d.greeting, d.body, d.closing, d.signature].filter(Boolean).join("\n\n") : "";
+  const to = r.requirement?.recipient_email ? `${r.recipient} <${r.requirement.recipient_email}>` : r.recipient;
+  return `<div class="ccard"><div class="ccard-h">${icon("shield", 13)}What was checked</div><div class="ccard-b"><ul class="clist">${checks + factLine || "<li>No checks ran.</li>"}</ul>
+      ${quality ? `<div class="muted" style="margin-top:6px">Quality review: ${esc(quality)}</div>` : ""}</div>
+    ${preview ? `<div class="ccard-h">${icon(r.channel === "chat" ? "chat" : "mail", 13)}What will be sent · to ${esc(to)}</div><div class="ccard-b"><div class="preview" style="border:0;padding:0;max-height:300px">${esc(preview)}</div></div>` : ""}
+    <div class="ccard-f">${r.status === "APPROVED" && r.send_status === "not_sent" ? `<button class="btn btn-primary btn-sm" data-open="${esc(r.id)}">${icon("send", 13)}${state.cfg?.email_sending && r.channel === "email" ? "Review &amp; send email" : "Review &amp; approve"}</button>`
+      : r.send_status === "sent" ? `${icon("check", 14)} Email sent · approved by ${esc(r.authorized_by || "you")}`
+      : r.send_status !== "not_sent" ? `${icon("check", 14)} Saved to the outbox by ${esc(r.authorized_by || "you")}` : `<button class="btn btn-ghost btn-sm" data-open="${esc(r.id)}">See what went wrong</button><button class="btn btn-ghost btn-sm" data-retry="${esc(r.id)}">${icon("redo", 13)}Run it again</button>`}</div></div>`;
+}
+const codeCheck = (code) => ({ SCHEMA_VIOLATION: "json_schema", MISSING_FIELD: "required_fields", MISSING_RECIPIENT: "recipient_email", INVALID_EMAIL: "recipient_email", NAME_MISMATCH: "names", TOO_SHORT: "length", TOO_LONG: "length", SUBJECT_TOO_LONG: "length", PLACEHOLDER: "placeholders", INVALID_URL: "urls", UNSOURCED_URL: "urls", UNSUPPORTED_CLAIM: "claims_supported", UNVERIFIED_FIGURE: "figures_supported" }[code]);
+function miniRun(r) {
+  if (!r) return `<div class="top">${icon("spin", 14)}<b>Starting…</b></div>`;
+  return `<div class="top"><b>${esc(r.recipient)} · ${esc(r.channel)}</b>${pill(r.status)}<span class="muted" style="font-size:12px">${fmtMs(elapsedOf(r))}</span></div>
+    <div class="mini-steps">${nodeStates(r).map((n) => `<div class="${n.st}"><i></i>${esc(n.a.name)}</div>`).join("")}</div>`;
+}
+function renderChat() {
+  const box = $("#chat");
+  if (!chat.msgs.length) {
+    box.innerHTML = `<div class="welcome"><div class="logo"><svg width="26" height="26"><use href="#i-bot"/></svg></div><h2>What would you like to send?</h2>
+      <p>Write it in one line, in English or Hinglish. I'll fill in the details, ask if anything is missing, and show you everything before the agents start.</p>
+      ${tplButtons("tpl-grid")}
+      <p style="margin-top:18px;font-size:12.5px">You can also ask: <a href="#" data-say="What happened in the last run?">What happened in the last run?</a> · <a href="#" data-say="Show stats">Show stats</a> · <a href="#" data-say="Explain the flow">How does it work?</a></p></div>`;
+  } else {
+    box.innerHTML = chat.msgs.map((m) => `<div class="msg ${m.role === "user" ? "user" : "bot"}">
+      <div class="who">${m.role === "user" ? esc(initials(profile.sender_name || "You")) : icon("bot", 17)}</div>
+      <div class="bubble">${m.role === "user" ? esc(m.text) : md(m.text)}${m.confirm ? confirmCard(m) : ""}${m.run_id ? `<div class="mini-run" data-run-card="${esc(m.run_id)}">${miniRun(state.runCache[m.run_id])}</div>` : ""}${m.result ? resultCard(m) : ""}<span class="time">${clock(m.ts)}</span></div></div>`).join("")
+      + (chat.busy ? `<div class="msg bot"><div class="who">${icon("bot", 17)}</div><div class="bubble"><span class="typing"><span></span><span></span><span></span></span></div></div>` : "");
+  }
+  const last = [...chat.msgs].reverse().find((m) => m.role === "bot");
+  const sugs = chat.msgs.length ? (last?.suggestions?.length ? last.suggestions : ["What happened in the last run?", "Show stats"]) : [];
+  $("#sugs").innerHTML = `<button data-tpltoggle="1">${icon("list", 12)} Templates</button>` + sugs.map((s) => `<button data-say="${esc(s)}">${esc(s)}</button>`).join("");
+  $("#tplPop").hidden = !chat.showTpl;
+  $("#tplPop").innerHTML = chat.showTpl ? tplButtons("tpl-pop") : "";
+  const d = Object.entries(chat.draft).filter(([k, v]) => k !== "channel" && v && (!Array.isArray(v) || v.length));
+  const pending = chat.msgs.some((m) => m.confirm && !m.started && !m.superseded);
+  $("#draftBar").hidden = !d.length || pending;
+  $("#draftBar").innerHTML = d.length ? `<span class="tag">Filling in a ${esc(chat.draft.channel || "email")}</span>${d.map(([k, v]) => `<span>${esc(FIELD_LABEL[k] || k)}: <b style="color:var(--ink)">${esc(Array.isArray(v) ? v.join(", ") : v)}</b></span>`).join(" · ")} <button class="btn btn-ghost btn-sm" data-say="Cancel">Cancel</button>` : "";
+  const sc = $("#chatScroll"); sc.scrollTop = sc.scrollHeight;
+}
+document.addEventListener("click", (e) => {
+  const tpl = e.target.closest("[data-tpl]"); if (tpl) { useTemplate(+tpl.dataset.tpl); return; }
+  if (e.target.closest("[data-tpltoggle]")) { chat.showTpl = !chat.showTpl; renderChat(); return; }
+  const say = e.target.closest("[data-say]"); if (say) { e.preventDefault(); sendChat(say.dataset.say); return; }
+  const st = e.target.closest("[data-start]"); if (st) { startFromCard(+st.dataset.start, st); return; }
+  const rt = e.target.closest("[data-retry]"); if (rt) { const old = state.runCache[rt.dataset.retry]; if (old) { chat.msgs.push({ role: "bot", ts: Date.now(), text: "Running the same request again.", confirm: old.requirement }); renderChat(); startFromCard(chat.msgs[chat.msgs.length - 1].ts, rt); } return; }
+  const op = e.target.closest("[data-open],[data-run]"); if (op) { openRun(op.dataset.open || op.dataset.run); return; }
+  const w = e.target.closest("[data-watch]"); if (w) { state.flowRun = w.dataset.watch; state.flowSig = ""; loadFlow(); }
+});
+async function startFromCard(ts, btn) {
+  const m = chat.msgs.find((x) => x.ts === ts); if (!m || m.started) return;
+  btn.disabled = true;
+  try {
+    const r = await postJSON("/api/runs", m.confirm);
+    m.started = r.run_id; chat.draft = {};
+    if (m.confirm.sender_name) { profile.sender_name = m.confirm.sender_name; if (m.confirm.sender_org) profile.sender_org = m.confirm.sender_org; localStorage.setItem("profile", JSON.stringify(profile)); }
+    chat.msgs.push({ role: "bot", ts: Date.now(), run_id: r.run_id, text: `The agents are working on the ${m.confirm.channel === "chat" ? "chat message" : "email"} to **${m.confirm.recipient_name}**. Follow each step here or in **Live flow** on the right; I'll show you what was checked and what will be sent when it's done.`, suggestions: ["What's happening now?"] });
+    state.flowRun = r.run_id; state.flowSig = ""; saveChat(); renderChat(); refresh();
+  } catch (err) { toast(err.message, true); btn.disabled = false; }
+}
+async function sendChat(text) {
+  text = String(text || "").trim(); if (!text || chat.busy) return;
+  if (/\[[^\]]+\]/.test(text)) { toast("Fill in the parts in [brackets] first", true); const ta = $("#chatInput"); const i = ta.value.indexOf("["); if (i >= 0) { ta.focus(); ta.setSelectionRange(i, ta.value.indexOf("]", i) + 1); } return; }
+  const history = chat.msgs.slice(-8).map((m) => ({ role: m.role === "user" ? "user" : "assistant", text: m.text.slice(0, 1500) }));
+  const draft = { ...chat.draft };
+  if (!draft.sender_name && profile.sender_name && Object.keys(draft).length) { draft.sender_name = profile.sender_name; if (profile.sender_org) draft.sender_org = profile.sender_org; }
+  chat.msgs.push({ role: "user", text, ts: Date.now() }); chat.busy = true; chat.showTpl = false; renderChat();
+  $("#chatInput").value = ""; autosize();
+  try {
+    let r = await postJSON("/api/chat", { message: text, history, draft });
+    // remember who you are: if the only gap is your name, fill it from last time
+    if (r.intent === "create_message" && !r.confirm && profile.sender_name && r.draft && !r.draft.sender_name) {
+      r = await postJSON("/api/chat", { message: text, history, draft: { ...r.draft, sender_name: profile.sender_name, ...(profile.sender_org && !r.draft.sender_org ? { sender_org: profile.sender_org } : {}) } });
+    }
+    chat.draft = r.draft || {};
+    if (r.confirm) chat.msgs.forEach((m) => { if (m.confirm && !m.started) m.superseded = true; });
+    if (r.intent === "cancel") chat.msgs.forEach((m) => { if (m.confirm && !m.started) m.superseded = true; });
+    chat.msgs.push({ role: "bot", text: r.reply, run_id: r.intent === "create_message" ? null : r.run_id, confirm: r.confirm || null, suggestions: r.suggestions, ts: Date.now() });
+    if (r.run_id && r.intent !== "create_message") { state.flowRun = r.run_id; state.flowSig = ""; chat.announced.add(r.run_id); }
+  } catch (e) { chat.msgs.push({ role: "bot", text: "Sorry, that didn't work: " + e.message, ts: Date.now() }); }
+  finally { chat.busy = false; saveChat(); renderChat(); refresh(); }
+}
+function autosize() { const t = $("#chatInput"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 180) + "px"; }
+$("#chatInput").addEventListener("input", autosize);
+$("#chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(e.target.value); } });
+$("#composer").onsubmit = (e) => { e.preventDefault(); sendChat($("#chatInput").value); };
+$("#clearChat").onclick = () => { if (!chat.msgs.length || confirm("Clear this conversation? Your runs are kept.")) { chat.msgs = []; chat.draft = {}; saveChat(); renderChat(); } };
+
+// keep run cards live; when a run started from chat finishes, show what was checked and what will be sent
+async function updateChatRuns() {
+  const ids = [...new Set(chat.msgs.filter((m) => m.run_id || m.result).map((m) => m.run_id || m.result))].slice(-6);
+  let changed = false;
+  for (const id of ids) {
+    const cached = state.runCache[id];
+    if (cached && cached.status !== "RUNNING" && chat.announced.has(id) && !(cached.status === "APPROVED" && cached.send_status === "not_sent")) continue;
+    try { state.runCache[id] = await getJSON("/api/runs/" + id); } catch { continue; }
+    const r = state.runCache[id];
+    if (cached && cached.send_status !== r.send_status) changed = true;
+    $$(`[data-run-card="${id}"]`).forEach((el) => el.innerHTML = miniRun(r));
+    if (r.status !== "RUNNING" && !chat.announced.has(id)) {
+      chat.announced.add(id); changed = true;
+      const head = { APPROVED: "✅ **Approved.** It passed every check and the quality review.", NEEDS_REVISION: "⚠️ **Needs your review.** The agents couldn't fully fix it within the allowed rewrites.", REJECTED: "❌ **Rejected.** It kept failing the checks.", ERROR: "❌ **Something went wrong** while the agents were working." }[r.status] || r.status;
+      chat.msgs.push({ role: "bot", ts: Date.now(), result: id, text: `${head} The ${r.channel} to **${r.recipient}** took ${fmtMs(r.total_ms)}${r.attempts > 1 ? ` and ${r.attempts} tries` : ""}.${r.reason ? "\n> " + r.reason : ""}`,
+        suggestions: r.status === "APPROVED" ? ["Write another message", "Show stats"] : ["What happened in the last run?"] });
+    }
+  }
+  // also refresh cards of earlier results (e.g. after you approve sending)
+  if (changed) { saveChat(); renderChat(); }
+}
+
+/* ---------- live flow panel ---------- */
+function nodeStates(r) {
+  const last = {}, count = {};
+  for (const s of r.steps || []) { last[s.agent] = s; count[s.agent] = (count[s.agent] || 0) + 1; }
+  let running = null;
+  if (r.status === "RUNNING") {
+    const tail = (r.steps || [])[r.steps.length - 1];
+    running = !tail ? "research" : { research: "writer", writer: "schema_validator", schema_validator: tail.status === "ok" ? "fact_checker" : "writer", fact_checker: tail.status === "ok" ? "quality_judge" : "writer", quality_judge: "writer" }[tail.agent];
+  }
+  return AGENTS.map((a) => { const s = last[a.key]; const st = a.key === running ? "running" : s ? s.status : "pending"; return { a, s, st, n: count[a.key] || 0 }; });
+}
+const nodeIcon = (n) => n.st === "running" ? "spin" : n.st === "ok" ? "check" : n.st === "error" ? "x" : n.st === "fail" ? "redo" : n.a.icon;
+async function loadFlow() {
+  const el = $("#flow");
+  const id = state.flowRun || state.runs[0]?.id;
+  if (!id) { el.innerHTML = `<div class="empty"><div class="big">Nothing running yet</div>Start a request and its flow appears here, step by step.</div>`; return; }
+  let r; try { r = state.runCache[id] = await getJSON("/api/runs/" + id); } catch { return; }
+  const sig = JSON.stringify([r, state.runs.slice(0, 6).map((x) => x.id + x.status)]);
+  if (sig === state.flowSig) { const e = $("#fpElapsed"); if (e && r.status === "RUNNING") e.textContent = fmtMs(elapsedOf(r)); return; }
+  state.flowSig = sig; $("#fpOpen").href = "#/runs/" + r.id;
+  el.innerHTML = `<div class="fp-run">${avatar(r.recipient)}<div class="t"><b>${esc(r.recipient)}</b><span>${esc(r.channel)} · <span id="fpElapsed">${fmtMs(elapsedOf(r))}</span></span></div>${pill(r.status)}</div>
+    ${r.reason ? `<div class="callout s-${esc(r.status)}" style="font-size:12.5px">${icon(r.status === "APPROVED" ? "check" : r.status === "RUNNING" ? "spin" : "info", 16)}<div>${esc(r.reason)}</div></div>` : ""}
+    <div class="vsteps">${nodeStates(r).map((n) => `<div class="vstep ${n.st}"><div class="rail"><div class="ring">${icon(nodeIcon(n), 14)}</div><div class="line"></div></div>
+      <div class="c"><b>${n.a.name}</b><span class="layer">${n.a.layer}</span>
+        <div class="s">${n.st === "running" ? "Working on it…" : n.s ? esc(friendly(n.s)) : '<span class="muted">Waiting</span>'}</div>
+        ${n.s ? `<div class="m">${fmtMs(n.s.duration_ms)}${n.n > 1 ? ` · ran ${n.n}×` : ""}</div>` : ""}</div></div>`).join("")}</div>
+    <div><div class="fp-sub" style="margin-bottom:6px">Recent runs</div><div class="recent">${state.runs.slice(0, 6).map((x) => `<button data-watch="${esc(x.id)}" aria-current="${x.id === r.id}">${pill(x.status, " ")}<span class="n">${esc(x.recipient)} <span class="muted">· ${esc(x.channel)}</span></span><span class="muted" style="font-size:12px">${esc(ago(x.created_at))}</span></button>`).join("") || '<span class="muted">None yet</span>'}</div></div>`;
+}
+
+/* ============ RUNS ============ */
+const FILTERS = [["all", "All"], ["APPROVED", "Approved"], ["NEEDS_REVISION", "Review"], ["REJECTED", "Rejected"], ["ERROR", "Error"], ["RUNNING", "Running"]];
+function renderFilters() {
+  const counts = state.runs.reduce((a, r) => (a[r.status] = (a[r.status] || 0) + 1, a), {});
+  $("#filters").innerHTML = FILTERS.filter(([k]) => k === "all" || counts[k]).map(([k, l]) => `<button class="filter" data-f="${k}" aria-pressed="${state.filter === k}">${l}${k !== "all" ? " " + counts[k] : ""}</button>`).join("");
+  $$("#filters .filter").forEach((b) => b.onclick = () => { state.filter = b.dataset.f; renderFilters(); renderRuns(); });
+}
+function renderRuns() {
+  const q = state.q.toLowerCase();
+  const rows = state.runs.filter((r) => (state.filter === "all" || r.status === state.filter) && (!q || r.recipient.toLowerCase().includes(q) || r.id.includes(q)));
+  $("#runs").innerHTML = rows.length ? rows.map((r) => `<div class="run-item" role="listitem" tabindex="0" data-id="${esc(r.id)}" aria-current="${r.id === state.selected}">
+      ${avatar(r.recipient)}<div style="min-width:0"><div class="nm">${esc(r.recipient)}</div><div class="meta">${icon(r.channel === "chat" ? "chat" : "mail", 12)} ${esc(r.channel)} · ${esc(ago(r.created_at))}${r.attempts > 1 ? ` · ${r.attempts} attempts` : ""}</div></div>
+      <div class="right">${pill(r.status)}<span class="dur">${fmtMs(elapsedOf(r))}</span></div></div>`).join("")
+    : state.runs.length ? `<div class="empty">No runs match.</div>` : `<div class="empty"><div class="big">No runs yet</div>Ask the assistant or use New request.</div>`;
+  $$("#runs .run-item").forEach((el) => { el.onclick = () => openRun(el.dataset.id); el.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRun(el.dataset.id); }
+    if (e.key === "ArrowDown") { e.preventDefault(); el.nextElementSibling?.focus(); }
+    if (e.key === "ArrowUp") { e.preventDefault(); el.previousElementSibling?.focus(); } }; });
+}
+$("#q").oninput = (e) => { state.q = e.target.value; renderRuns(); };
+
+function messageCard(r) {
+  const d = r.draft; if (!d) return `<div class="empty" style="padding:20px">${r.status === "RUNNING" ? "The writer hasn't produced a draft yet." : "No draft was produced."}</div>`;
+  const body = [d.greeting, d.body, d.closing, d.signature].filter(Boolean).join("\n\n");
+  const req = r.requirement || {};
+  const card = r.channel === "chat" ? `<div class="chat-prev"><div class="b">${esc(body)}</div></div>`
+    : `<div class="email"><div class="email-head"><div><span class="k">To</span>${esc(req.recipient_name || r.recipient)}${req.recipient_email ? ` <span class="muted">&lt;${esc(req.recipient_email)}&gt;</span>` : ""}</div>
+       <div><span class="k">From</span>${esc(req.sender_name || "")}${req.sender_org ? ` <span class="muted">· ${esc(req.sender_org)}</span>` : ""}</div>
+       <div><span class="k">Subject</span><b>${esc(d.subject || "(no subject)")}</b></div></div><div class="email-body">${esc(body)}</div></div>`;
+  return card + `<div class="msg-foot"><span>${body.split(/\s+/).filter(Boolean).length} words${d.claims?.length ? ` · ${d.claims.length} sourced claims` : ""}</span><button class="btn btn-ghost btn-sm" id="copyMsg">${icon("copy", 13)}Copy</button></div>`;
+}
+function qualityCard(q) {
+  if (!q) return `<div class="muted" style="font-size:13px">Scores appear once the quality judge has run.</div>`;
+  return `<div class="scores">${Object.entries(SCORE_LABEL).map(([k, l]) => { const v = q.scores?.[k] ?? 0;
+    return `<div class="score ${v < 3 ? "low" : ""}"><span>${l}</span><div class="track">${[1, 2, 3, 4, 5].map((i) => `<span class="${i <= v ? "on" : ""}"></span>`).join("")}</div><span class="v">${v}/5</span></div>`; }).join("")}</div>
+    ${q.revision_instructions?.length ? `<div style="margin-top:12px;font-size:13px"><b>Revision notes</b><ul style="margin:4px 0 0;padding-left:18px">${q.revision_instructions.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>` : ""}`;
+}
+function validationCard(v) {
+  if (!v) return `<div class="muted" style="font-size:13px">Runs after the writer produces a draft.</div>`;
+  const issues = [...v.errors, ...v.warnings];
+  return (issues.length ? `<ul class="issues">${issues.map((i) => `<li>${pill(i.severity, i.severity === "error" ? "Error" : "Warning")}<div><code>${esc(i.code)}</code> <span class="muted">${esc(i.field)}</span><div>${esc(i.message)}</div></div></li>`).join("")}</ul>`
+      : `<div style="font-size:13px;display:flex;gap:8px;align-items:center;color:var(--ok)">${icon("check")}<span style="color:var(--ink)">All ${v.checks_run.length} checks passed.</span></div>`)
+    + `<details data-key="checks" style="margin-top:12px"><summary class="link-sum"><span class="chev">›</span> ${v.checks_run.length} checks run</summary><div class="checks" style="margin-top:8px">${v.checks_run.map((c) => `<span class="check">${esc(c.replace(/_/g, " "))}</span>`).join("")}</div></details>`;
+}
+function factCard(f) {
+  if (!f) return `<div class="muted" style="font-size:13px">Runs after the rule check passes: every claim is compared with the source it cites.</div>`;
+  const mark = { supported: ["ok", "Matches"], not_supported: ["error", "Not in source"], unclear: ["warning", "Unclear"] };
+  const rows = f.claims.map((c) => `<li>${pill(...(mark[c.verdict] || ["pending", c.verdict]))}<div>${esc(c.text)} ${(c.source_ids || []).map((s) => `<span class="src-tag">${esc(s)}</span>`).join("")}<div class="muted">${esc(c.reason)}</div></div></li>`).join("");
+  const extra = (f.unlisted_claims || []).map((u) => `<li>${pill("error", "No source")}<div>${esc(u.text)}<div class="muted">${esc(u.reason)}</div></div></li>`).join("");
+  return rows || extra ? `<ul class="issues">${rows}${extra}</ul>` : `<div style="font-size:13px;display:flex;gap:8px;align-items:center;color:var(--ok)">${icon("check")}<span style="color:var(--ink)">The message makes no factual claims about the recipient.</span></div>`;
+}
+function sendCard(r) {
+  const to = r.requirement?.recipient_email;
+  const real = r.channel === "email" && state.cfg?.email_sending;
+  if (r.send_status === "sent") return `<div style="display:flex;gap:10px;font-size:13px"><span style="color:var(--ok)">${icon("check", 18)}</span><div><b>Email sent to ${esc(to || r.recipient)}</b><div class="muted">Approved by ${esc(r.authorized_by || "unknown")}${r.authorized_at ? " · " + esc(new Date(r.authorized_at).toLocaleString()) : ""}.</div></div></div>`;
+  if (r.send_status !== "not_sent") return `<div style="display:flex;gap:10px;font-size:13px"><span style="color:var(--ok)">${icon("check", 18)}</span><div><b>Approved and saved to the outbox</b><div class="muted">By ${esc(r.authorized_by || "unknown")}${r.authorized_at ? " · " + esc(new Date(r.authorized_at).toLocaleString()) : ""}. It was not delivered: ${r.channel === "chat" ? "chat sending isn't connected yet" : "email sending wasn't set up at the time"}.</div></div></div>`;
+  if (r.status !== "APPROVED") return `<div class="muted" style="font-size:13px">Only approved messages can be sent${r.status === "RUNNING" ? ". Waiting for the agents to finish." : "."}</div>`;
+  const what = real ? `This sends a real email to <b>${esc(to)}</b> from your Gmail account.`
+    : r.channel === "email" ? `Email sending isn't set up yet, so this only saves the message to the outbox. <a href="#/settings">How to set it up</a>`
+    : "Chat sending isn't connected yet, so this saves the message to the outbox.";
+  return `<form id="sendForm" style="display:grid;gap:10px"><div style="font-size:13px;color:var(--ink-2)">${what}</div>
+    <label class="field">Your name<input name="who" required placeholder="Who is approving this?" autocomplete="name"></label>
+    <label class="confirm"><input type="checkbox" name="ok"> I've read this message and want it ${real ? "sent" : "saved"} as it is.</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" id="sendBtn" disabled>${icon("send")}${real ? "Send email" : "Save to outbox"}</button>
+      ${real ? `<button type="button" class="btn btn-ghost" id="testSend" title="Sends this draft to your own Gmail only">${icon("mail")}Send a test to myself</button>` : ""}</div></form>`;
+}
+function researchCard(res) {
+  if (!res) return `<div class="muted" style="font-size:13px">No research yet.</div>`;
+  return `${res.summary ? `<p style="margin:0 0 12px;font-size:13px;color:var(--ink-2)">${esc(res.summary)}</p>` : ""}
+    ${res.findings?.length ? `<ul class="findings">${res.findings.map((f) => `<li>${esc(f.fact)}${(f.source_ids || []).map((s) => `<span class="src-tag">${esc(s)}</span>`).join("")}</li>`).join("")}</ul>` : ""}
+    ${res.sources?.length ? `<details data-key="sources" style="margin-top:12px"><summary class="link-sum"><span class="chev">›</span> ${res.sources.length} sources</summary><ul class="sources">${res.sources.map((s) => `<li><span class="src-tag" style="margin:0 6px 0 0">${esc(s.id)}</span><a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a><div class="muted">${esc(s.snippet)}</div></li>`).join("")}</ul></details>` : ""}`;
+}
+function timelineCard(r) {
+  if (!r.steps.length) return `<div class="muted" style="font-size:13px">No steps yet.</div>`;
+  return r.steps.map((s) => `<div class="tl-item"><div class="tl-rail"><span class="tl-dot ${esc(s.status)}"></span><span class="tl-line"></span></div>
+    <div class="tl-body"><div class="tl-head"><b>${esc(AGENT_NAME[s.agent] || s.agent)}</b>${pill(s.status)}<span class="tl-meta">${s.attempt > 1 ? "try " + s.attempt + " · " : ""}${fmtMs(s.duration_ms)}</span></div>
+    <div class="tl-sum">${esc(friendly(s))}</div>${s.output ? `<details data-key="step-${s.seq}"><summary class="link-sum"><span class="chev">›</span> Technical details</summary><pre>${esc(JSON.stringify(s.output, null, 2))}</pre></details>` : ""}</div></div>`).join("");
+}
+const CALLOUT = { APPROVED: ["check", "Approved by the quality judge"], NEEDS_REVISION: ["info", "Needs human review"], REJECTED: ["x", "Rejected"], ERROR: ["x", "The run failed"], RUNNING: ["spin", "Agents are working on this message"] };
+async function loadDetail() {
+  const el = $("#detail");
+  if (!state.selected) state.selected = state.runs[0]?.id;
+  if (!state.selected) { el.innerHTML = `<div class="card empty"><div class="big">No runs yet</div>Ask the assistant for a message, or use New request.</div>`; return; }
+  let r; try { r = await getJSON("/api/runs/" + state.selected); } catch (e) { el.innerHTML = `<div class="card empty"><div class="big">Couldn't load this run</div>${esc(e.message)}</div>`; return; }
+  const sig = JSON.stringify(r);
+  if (sig === state.detailSig) { const n = $("#elapsed"); if (n && r.status === "RUNNING") n.textContent = fmtMs(elapsedOf(r)); return; }
+  const open = new Set($$("details[open]", el).map((d) => d.dataset.key));
+  const who = $("#sendForm [name=who]")?.value, ok = $("#sendForm [name=ok]")?.checked;
+  state.detailSig = sig;
+  const req = r.requirement || {};
+  const [cIcon, cTitle] = CALLOUT[r.status] || ["info", r.status];
+  el.innerHTML = `<div class="card detail-head">
+      <div class="dh-top">${avatar(r.recipient)}<div class="dh-title"><h2>${esc(r.recipient)}</h2>
+        <div class="sub">${esc(r.channel)}${req.recipient_role ? " · " + esc(req.recipient_role) : ""}${req.recipient_org ? " at " + esc(req.recipient_org) : ""} · ${esc(new Date(r.created_at).toLocaleString())}</div></div>${pill(r.status)}${r.status !== "RUNNING" ? `<button class="btn btn-ghost btn-sm" id="delRun" title="Delete this run">${icon("trash", 13)}Delete</button>` : ""}</div>
+      ${req.purpose ? `<div style="font-size:13px;color:var(--ink-2)"><span class="muted">Purpose:</span> ${esc(req.purpose)}</div>` : ""}
+      <div class="callout s-${esc(r.status)}">${icon(cIcon, 18)}<div><b>${esc(cTitle)}</b>${esc(r.reason || (r.status === "RUNNING" ? "This page updates by itself as each agent finishes." : ""))}</div></div>
+      <div class="stepper">${nodeStates(r).map((n) => `<div class="node ${n.st} ${n.st === "ok" ? "done" : ""}"><div class="ring">${icon(nodeIcon(n), 16)}</div><div class="name">${n.a.name}</div><div class="layer">${n.a.layer}</div><div class="nmeta">${n.st === "running" ? "working…" : n.s ? fmtMs(n.s.duration_ms) + (n.n > 1 ? ` · ${n.n}×` : "") : "not run"}</div></div>`).join("")}</div>
+      <div class="stats"><div><div class="label">Duration</div><div class="value" id="elapsed">${fmtMs(elapsedOf(r))}</div></div><div><div class="label">Attempts</div><div class="value">${r.attempts}</div></div>
+        <div><div class="label">Checks passed</div><div class="value">${r.validation ? (r.validation.checks_run.length - new Set(r.validation.errors.map((e) => e.code)).size) + " / " + r.validation.checks_run.length : "–"}</div></div><div><div class="label">Quality</div><div class="value">${r.quality ? avgScore(r.quality) + " / 5" : "–"}</div></div></div></div>
+    <div class="grid-detail">
+      <div class="stack">
+        <div class="card section"><div class="section-h"><h3>Message</h3>${r.validation ? pill(r.validation.status, r.validation.status === "PASS" ? "Rules passed" : "Rules failed") : ""}</div>${messageCard(r)}</div>
+        <div class="card section"><div class="section-h"><h3>Agent timeline</h3><span class="hint">${r.steps.length} steps</span></div>${timelineCard(r)}</div>
+      </div>
+      <div class="stack">
+        <div class="card section"><div class="section-h"><h3>Send</h3>${pill(r.send_status === "not_sent" ? "pending" : "ok", { not_sent: "Not sent", sent: "Sent", authorized: "In outbox" }[r.send_status] || r.send_status)}</div>${sendCard(r)}</div>
+        <div class="card section"><div class="section-h"><h3>Quality scores</h3><span class="hint">Layer 3</span></div>${qualityCard(r.quality)}</div>
+        <div class="card section"><div class="section-h"><h3>Fact check</h3><span class="hint">Layer 3</span></div>${factCard(r.factcheck)}</div>
+        <div class="card section"><div class="section-h"><h3>Validation</h3><span class="hint">Layer 2</span></div>${validationCard(r.validation)}</div>
+        <div class="card section"><div class="section-h"><h3>Research</h3><span class="hint">Layer 1</span></div>${researchCard(r.research)}</div>
+      </div></div>`;
+  $$("details", el).forEach((d) => { if (open.has(d.dataset.key)) d.open = true; });
+  const del = $("#delRun");
+  if (del) del.onclick = async () => {
+    if (!confirm(`Delete the run for ${r.recipient}? Its message and trace are removed for good.`)) return;
+    try { await getJSON("/api/runs/" + r.id, { method: "DELETE" }); toast("Run deleted"); state.selected = null; state.detailSig = ""; location.hash = "#/runs"; refresh(); }
+    catch (err) { toast(err.message, true); }
+  };
+  const ts = $("#testSend");
+  if (ts) ts.onclick = async () => {
+    ts.disabled = true; ts.innerHTML = icon("spin") + "Sending test…";
+    try { const res = await postJSON(`/api/runs/${r.id}/test-send`, {}); toast("Test sent to " + res.sent_to + ". The recipient got nothing."); }
+    catch (err) { toast(err.message, true); }
+    finally { ts.disabled = false; ts.innerHTML = icon("mail") + "Send a test to myself"; }
+  };
+  const copy = $("#copyMsg");
+  if (copy) copy.onclick = async () => { const d = r.draft; try { await navigator.clipboard.writeText([d.subject ? "Subject: " + d.subject : "", d.greeting, d.body, d.closing, d.signature].filter(Boolean).join("\n\n")); toast("Message copied"); } catch { toast("Couldn't copy", true); } };
+  const f = $("#sendForm");
+  if (f) {
+    if (who) f.who.value = who; if (ok) f.ok.checked = ok;
+    const sync = () => { $("#sendBtn").disabled = !(f.who.value.trim() && f.ok.checked); };
+    f.oninput = sync; f.onchange = sync; sync();
+    f.onsubmit = async (e) => { e.preventDefault(); $("#sendBtn").disabled = true;
+      $("#sendBtn").innerHTML = icon("spin") + "Sending…";
+      try { const res = await postJSON(`/api/runs/${r.id}/authorize-send`, { confirm: true, authorized_by: f.who.value.trim() }); toast(res.send_status === "sent" ? "Email sent to " + res.delivered_to : "Saved to the outbox"); state.detailSig = ""; refresh(); }
+      catch (err) { toast(err.message, true); $("#sendBtn").innerHTML = icon("send") + (state.cfg?.email_sending && r.channel === "email" ? "Send email" : "Save to outbox"); sync(); } };
+  }
+}
+
+/* ============ OVERVIEW ============ */
+async function loadStats() {
+  const s = await getJSON("/api/stats");
+  const sig = JSON.stringify(s); if (sig === state.statsSig) return; state.statsSig = sig;
+  const st = s.by_status || {};
+  const parts = [["APPROVED", "var(--ok)"], ["NEEDS_REVISION", "var(--fail)"], ["REJECTED", "var(--err)"], ["ERROR", "#94a3b8"], ["RUNNING", "var(--run)"]];
+  const total = s.runs || 0, finished = (st.APPROVED || 0) + (st.REJECTED || 0) + (st.NEEDS_REVISION || 0) + (st.ERROR || 0);
+  $("#kpis").innerHTML = `<div class="card kpi kpi-wide"><div class="label">Outcomes</div>
+      <div class="value">${finished ? Math.round(100 * (st.APPROVED || 0) / finished) + "%" : "–"} <span class="muted" style="font-size:13px;font-weight:500">approved of ${fmtInt(finished)} finished</span></div>
+      <div class="segbar">${parts.map(([k, c]) => st[k] ? `<span style="width:${100 * st[k] / total}%;background:${c}" title="${STATUS_LABEL[k]}: ${st[k]}"></span>` : "").join("")}</div>
+      <div class="legend">${parts.filter(([k]) => st[k]).map(([k, c]) => `<span><i style="background:${c}"></i>${STATUS_LABEL[k]} <b>${st[k]}</b></span>`).join("") || '<span class="muted">No runs yet</span>'}</div></div>
+    <div class="card kpi"><div class="label">Messages generated</div><div class="value">${fmtInt(total)}</div><div class="sub">${fmtInt(st.RUNNING || 0)} in progress</div></div>
+    <div class="card kpi"><div class="label">Avg run time</div><div class="value">${fmtMs(s.avg_total_ms)}</div><div class="sub">${Number(s.avg_attempts || 0).toFixed(2)} attempts per run</div></div>
+    <div class="card kpi"><div class="label">Tokens</div><div class="value">${fmtInt((s.input_tokens || 0) + (s.output_tokens || 0))}</div><div class="sub">${fmtInt(s.input_tokens)} in · ${fmtInt(s.output_tokens)} out</div></div>
+    <div class="card kpi"><div class="label">Estimated cost</div><div class="value">${fmtUsd(s.cost_usd)}</div><div class="sub">${total ? fmtUsd(s.cost_usd / total) + " per run" : "–"}</div></div>`;
+  const totalMs = s.agents.reduce((a, x) => a + (x.avg_ms || 0) * x.executions, 0) || 1;
+  $("#agents").innerHTML = s.agents.length ? s.agents.map((a) => `<tr><td><b>${esc(AGENT_NAME[a.agent] || a.agent)}</b></td><td class="r">${a.executions}</td><td class="r" style="color:var(--ok)">${a.ok}</td><td class="r" style="color:var(--fail)">${a.failed || "–"}</td><td class="r" style="color:var(--err)">${a.errors || "–"}</td><td class="r">${fmtMs(a.avg_ms)}</td>
+    <td><div class="hbar"><span style="width:${(100 * (a.avg_ms || 0) * a.executions / totalMs).toFixed(1)}%"></span></div></td><td class="r">${fmtInt((a.input_tokens || 0) + (a.output_tokens || 0))}</td><td class="r">${fmtUsd(a.cost_usd)}</td></tr>`).join("")
+    : `<tr><td colspan="9"><div class="empty">No agent executions yet.</div></td></tr>`;
+  const rank = (rows, msg) => { if (!rows.length) return `<div class="empty" style="padding:16px">${msg}</div>`; const max = Math.max(...rows.map((r) => r[1]));
+    return rows.map(([l, n]) => `<div class="rank-row"><div class="top"><span>${esc(l)}</span><b>${n}</b></div><div class="hbar"><span style="width:${100 * n / max}%"></span></div></div>`).join(""); };
+  $("#reasons").innerHTML = rank(s.rejection_reasons.map((r) => [r.reason || "No reason recorded", r.n]), "Nothing has been stopped yet.");
+  $("#codes").innerHTML = rank(Object.entries(s.validation_error_codes), "No validation failures yet.");
+}
+
+/* ============ POLLING ============ */
+let timer, refreshing = false;
+async function refresh() {
+  if (refreshing) return; refreshing = true;
+  try {
+    state.runs = await getJSON("/api/runs");
+    const running = state.runs.filter((r) => r.status === "RUNNING").length;
+    $("#navRuns").textContent = running ? running + " live" : state.runs.length; $("#navRuns").classList.toggle("live", !!running);
+    if (state.view === "chat") { await loadFlow(); await updateChatRuns(); }
+    if (state.view === "runs") { renderFilters(); renderRuns(); await loadDetail(); }
+    if (state.view === "overview") await loadStats();
+  } catch (e) { console.error(e); }
+  finally { refreshing = false; clearTimeout(timer); timer = setTimeout(refresh, state.runs.some((r) => r.status === "RUNNING") ? 2000 : 6000); }
+}
+renderChat(); loadConfig().catch(console.error); route();
+</script>
+</body>
+</html>

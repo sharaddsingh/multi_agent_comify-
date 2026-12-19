@@ -1,0 +1,205 @@
+"""FastAPI service: submit requirements, inspect runs, authorise sending, serve the dashboard.
+
+Run:  .venv\\Scripts\\python -m uvicorn app.api:app --reload
+Then open http://127.0.0.1:8000
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+from pathlib import Path
+
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi.responses import FileResponse, Response
+
+from .assistant import Assistant, ChatRequest, ChatResponse
+from .config import get_settings
+from .graph import LANGGRAPH_AVAILABLE, LANGGRAPH_IMPORT_ERROR
+from .llm import make_llm
+from .mailer import SendError, build_message, email_enabled, send_email
+from .models import AuthorizeSend, DraftMessage, QualityDecision, Requirement, ValidationReport
+from .pipeline import Pipeline
+from .search import make_search
+from .store import Store, now_iso
+
+settings = get_settings()
+store = Store(settings.db_path)
+_llm = make_llm(settings)
+pipeline = Pipeline(settings, _llm, make_search(settings, _llm), store)
+assistant = Assistant(pipeline.llm, settings.judge_model, store, use_llm=settings.llm_provider != "mock")
+STATIC = Path(__file__).parent / "static"
+
+app = FastAPI(title="Multi-Agent Communication Pipeline", version="0.1.0")
+
+
+@app.get("/")
+def dashboard() -> FileResponse:
+    return FileResponse(STATIC / "dashboard.html")
+
+
+@app.get("/api/config")
+def config() -> dict:
+    return {
+        "llm_provider": settings.llm_provider,
+        "writer_model": settings.writer_model if settings.llm_provider != "mock" else "mock",
+        "judge_model": settings.judge_model if settings.llm_provider != "mock" else "mock",
+        "search_provider": settings.search_provider,
+        "search_status": getattr(pipeline.search, "status", "ok"),
+        "max_revisions": settings.max_revisions,
+        "orchestrator": pipeline.engine,
+        "email_sending": email_enabled(settings),
+        "data_id": store.data_id,
+        "langgraph_note": "" if LANGGRAPH_AVAILABLE else f"LangGraph unavailable, using built-in runner ({LANGGRAPH_IMPORT_ERROR})",
+    }
+
+
+@app.post("/api/runs", status_code=202)
+def create_run(req: Requirement, background: BackgroundTasks, wait: bool = False) -> dict:
+    """Start a run. By default it runs in the background; pass ?wait=true to block until it finishes."""
+    run_id = pipeline.start(req)
+    if wait:
+        pipeline.execute(run_id, req)
+        return store.get_run(run_id)
+    background.add_task(pipeline.execute, run_id, req)
+    return {"run_id": run_id, "status": "RUNNING"}
+
+
+@app.post("/api/chat")
+def chat(req: ChatRequest) -> ChatResponse:
+    """Plain-language control: ask about runs and stats, or ask for a new message.
+
+    For a new message it returns the understood request (`confirm`); the user checks it and the
+    browser starts it with POST /api/runs. Chat never starts a run by itself and never authorises sending.
+    """
+    return assistant.handle(req)
+
+
+@app.get("/api/runs")
+def list_runs(limit: int = 100) -> list[dict]:
+    return store.list_runs(limit)
+
+
+@app.get("/api/runs.csv")
+def export_runs() -> Response:
+    """All runs as a spreadsheet: who, what, outcome, why, timing and cost."""
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["id", "created_at", "channel", "recipient", "recipient_email", "purpose", "status", "reason",
+                "attempts", "seconds", "input_tokens", "output_tokens", "cost_usd", "send_status", "authorized_by", "subject"])
+    for r in store.list_runs(100000):
+        full = store.get_run(r["id"]) or {}
+        req, draft = full.get("requirement") or {}, full.get("draft") or {}
+        w.writerow([r["id"], r["created_at"], r["channel"], r["recipient"], req.get("recipient_email", ""), req.get("purpose", ""),
+                    r["status"], r["reason"] or "", r["attempts"], round((r["total_ms"] or 0) / 1000, 1), r["input_tokens"],
+                    r["output_tokens"], round(r["cost_usd"] or 0, 6), r["send_status"], full.get("authorized_by") or "",
+                    draft.get("subject") or ""])
+    return Response(out.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="runs.csv"'})
+
+
+@app.delete("/api/runs/{run_id}")
+def delete_run(run_id: str) -> dict:
+    """Remove a run and its trace. Running runs can't be deleted."""
+    run = store.get_run(run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    if run["status"] == "RUNNING":
+        raise HTTPException(409, "Wait for the run to finish before deleting it.")
+    store.delete_run(run_id)
+    return {"deleted": run_id}
+
+
+@app.post("/api/runs/{run_id}/test-send")
+def test_send(run_id: str) -> dict:
+    """Send the draft to your own address (SMTP_USER) to see it in a real inbox.
+
+    The real recipient gets nothing and the run's send status doesn't change.
+    """
+    run = store.get_run(run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    if not email_enabled(settings):
+        raise HTTPException(409, "Email sending isn't set up (SMTP_USER / SMTP_PASSWORD in .env).")
+    if run["channel"] != "email" or not run.get("draft"):
+        raise HTTPException(409, "Only email runs with a draft can be test-sent.")
+    req, draft = run["requirement"], DraftMessage.model_validate(run["draft"])
+    me = settings.smtp_from or settings.smtp_user
+    note = f"[Test copy — the real email would go to {req.get('recipient_email') or req['recipient_name']}]\n\n"
+    try:
+        send_email(settings, build_message(settings, me, "", req.get("sender_name", ""),
+                                           f"[TEST] {draft.subject or ''}", note + draft.full_text()))
+    except SendError as e:
+        raise HTTPException(502, str(e)) from e
+    return {"run_id": run_id, "sent_to": me}
+
+
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: str) -> dict:
+    run = store.get_run(run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    return run
+
+
+@app.get("/api/stats")
+def stats() -> dict:
+    return store.stats()
+
+
+@app.get("/api/schemas")
+def schemas() -> dict:
+    """The JSON Schemas of the contracts passed between agents."""
+    return {m.__name__: m.model_json_schema() for m in (Requirement, DraftMessage, ValidationReport, QualityDecision)}
+
+
+@app.post("/api/runs/{run_id}/authorize-send")
+def authorize_send(run_id: str, body: AuthorizeSend) -> dict:
+    """Explicit human authorisation gate. Only APPROVED messages can pass it.
+
+    Email runs are sent for real over SMTP when SMTP_USER / SMTP_PASSWORD are set
+    (send_status "sent"); otherwise, and for chat runs, the message is only saved
+    to the local outbox (send_status "authorized"). A failed send changes nothing,
+    so it can be retried.
+    """
+    run = store.get_run(run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    if run["status"] != "APPROVED":
+        raise HTTPException(409, f"Only APPROVED messages can be sent (this run is {run['status']}).")
+    if run["send_status"] != "not_sent":
+        raise HTTPException(409, f"Already {run['send_status']}.")
+    if not body.confirm or not body.authorized_by.strip():
+        raise HTTPException(400, "Sending needs confirm=true and the name of the person authorising it.")
+    req, draft = run["requirement"], DraftMessage.model_validate(run["draft"])
+    real = req["channel"] == "email" and email_enabled(settings)
+    if real:
+        if not req.get("recipient_email"):
+            raise HTTPException(400, "This run has no recipient email address.")
+        try:
+            send_email(settings, build_message(settings, req["recipient_email"], req["recipient_name"],
+                                               req.get("sender_name", ""), draft.subject, draft.full_text()))
+        except SendError as e:
+            raise HTTPException(502, str(e)) from e
+    path = _save_outbox(run, draft, delivered=real)
+    status = "sent" if real else "authorized"
+    store.update_run(run_id, send_status=status, authorized_by=body.authorized_by.strip(), authorized_at=now_iso())
+    return {"run_id": run_id, "send_status": status, "outbox_file": str(path),
+            "delivered_to": req.get("recipient_email") if real else None}
+
+
+def _save_outbox(run: dict, draft: DraftMessage, delivered: bool) -> Path:
+    """Keep a copy of every authorised message, sent or not."""
+    outbox = Path(settings.outbox_dir)
+    outbox.mkdir(parents=True, exist_ok=True)
+    req = run["requirement"]
+    payload = {
+        "channel": req["channel"],
+        "to": req.get("recipient_email") or req["recipient_name"],
+        "subject": draft.subject,
+        "text": draft.full_text(),
+        "delivered": delivered,
+    }
+    path = outbox / f"{run['id']}.json"
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return path

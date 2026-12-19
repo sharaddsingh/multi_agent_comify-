@@ -1,0 +1,12 @@
+{
+  "channel": "email",
+  "recipient_name": "Priya Sharma",
+  "recipient_email": "priya.sharma@example.com",
+  "recipient_org": "Northwind Learning",
+  "recipient_role": "Head of Operations",
+  "sender_name": "Alex Morgan",
+  "sender_org": "Brightpath Tutors",
+  "purpose": "Introduce our tutor-matching service that helps learning companies scale support for students",
+  "tone": "warm, concise, professional",
+  "preferences": ["Suggest a short call", "Do not oversell"]
+}
