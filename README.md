@@ -24,7 +24,8 @@ request →  research  →  writer    →   rule check      →   fact check  �
 [Connect Gemini and Gmail](#connect-gemini-and-gmail) · [Daily use](#daily-use) ·
 [How the checks work](#how-the-checks-work) · [Hallucination](#multi-agent-hallucination) ·
 [Limitations](#known-limitations) · [Testing](#testing-and-evaluation) ·
-[Scaling up](#scaling-up) · [Project layout](#project-layout) · [WSL](#running-in-wsl)
+[Put it online](#put-it-online-render) · [Scaling up](#scaling-up) ·
+[Project layout](#project-layout) · [WSL](#running-in-wsl)
 
 ---
 
@@ -205,7 +206,7 @@ These are by design or need more than code, so check them yourself:
 .venv\Scripts\python -m pytest
 ```
 
-53 tests, all offline. They cover every rule, the fact checker's policy, rewrite and
+54 tests, all offline. They cover every rule, the fact checker's policy, rewrite and
 rejection paths (including simulated hallucinations caught by the right layer), the send
 gate, Gmail sending against a fake mail server, the chat assistant, the dashboard
 password, Gemini fallback, and Gemini and Tavily search parsing.
@@ -221,6 +222,34 @@ request, the result, tries, time, cost and the first problem found, then the app
 rate. Runs use a temporary database, so they don't show up in the dashboard. Add your
 own requests (with made-up recipients) as `.json` files, or point it at another folder:
 `python -m app.evals my_tests`.
+
+---
+
+## Put it online (Render)
+
+The repo includes a `render.yaml`, so Render can deploy it as a free web service with a
+fixed link such as `https://multi-agent-pipeline.onrender.com`.
+
+1. Sign in at [render.com](https://render.com) with GitHub.
+2. **New → Blueprint**, pick this repository, and confirm the `render.yaml` it finds.
+3. Paste your `GEMINI_API_KEY` and `TAVILY_API_KEY` when asked. They are stored in Render,
+   never in the repo.
+4. Wait for the first deploy (a few minutes), then open the service's **Environment** tab
+   and copy the generated **`DASHBOARD_PASSWORD`**.
+5. Share the link and the password. The browser asks for the password; any username works.
+
+**Good to know**
+- **The password is required.** On Render the app refuses to serve without
+  `DASHBOARD_PASSWORD`, so nobody can use your AI quota through an open link.
+- **Email sending is off** unless you add `SMTP_USER` and `SMTP_PASSWORD` in the
+  Environment tab. Approved messages are saved to the outbox instead.
+- **Free plan limits:** the service sleeps after 15 minutes idle, and the first visit
+  takes 30–60 seconds to wake it. **Runs are wiped** on every restart, sleep or
+  redeploy, because the free plan has no lasting disk. Fine for a demo; for keeping
+  history, add a paid disk or a database.
+- **Every push to `main` redeploys** automatically.
+- Gemini's free tier may use prompts to improve Google's products, so demo with
+  public or made-up recipients.
 
 ---
 
@@ -260,6 +289,7 @@ land in spam. Only email people who expect to hear from you, and offer a way to 
 | `app/cli.py` / `app/evals.py` | Run one request / evaluate a folder of requests. |
 | `app/static/dashboard.html` | The web app, one file with no build step. |
 | `examples/` | Sample requests, used by the tests and the eval. |
+| `render.yaml` | One-click deploy settings for Render. |
 | `tests/` | The test suite. |
 
 **Design ideas worth studying:** loose schemas for the model, strict rules in code;

@@ -689,3 +689,16 @@ def test_tavily_search_maps_results_and_reports_errors(monkeypatch):
     monkeypatch.setattr(httpx, "post", fake_post)
     TavilySearch("").search("acme", 5)
     assert calls[-1][1] == {"X-Tavily-Access-Mode": "keyless"}
+
+
+def test_public_host_without_password_is_locked(monkeypatch):
+    from app import api
+
+    client = TestClient(api.app)
+    monkeypatch.setattr(api.settings, "dashboard_password", "")
+    monkeypatch.setenv("RENDER", "true")
+    assert client.get("/healthz").json() == {"ok": True}  # the platform's health check still works
+    r = client.get("/api/config")
+    assert r.status_code == 503 and "DASHBOARD_PASSWORD" in r.text
+    monkeypatch.delenv("RENDER")
+    assert client.get("/api/config").status_code == 200

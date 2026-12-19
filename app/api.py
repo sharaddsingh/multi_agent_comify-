@@ -9,6 +9,7 @@ import base64
 import csv
 import io
 import json
+import os
 import secrets
 from pathlib import Path
 
@@ -45,9 +46,29 @@ def _password_ok(header: str) -> bool:
     return secrets.compare_digest(given.encode(), settings.dashboard_password.encode())
 
 
+def _public_host() -> bool:
+    """True on a hosting platform (Render sets RENDER=true), where the app is reachable from the internet."""
+    return os.getenv("RENDER", "").lower() == "true" or os.getenv("PUBLIC_DEPLOYMENT", "").lower() == "true"
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    """Liveness check for the hosting platform; needs no password and reveals nothing."""
+    return {"ok": True}
+
+
 @app.middleware("http")
 async def require_password(request: Request, call_next):
-    """With DASHBOARD_PASSWORD set, every page and API call needs it (HTTP Basic, any username)."""
+    """With DASHBOARD_PASSWORD set, every page and API call needs it (HTTP Basic, any username).
+
+    On a public host without a password the app refuses to serve, so nobody can use your
+    AI quota or send email from your account through an open link.
+    """
+    if request.url.path == "/healthz":
+        return await call_next(request)
+    if not settings.dashboard_password and _public_host():
+        return Response("This deployment has no DASHBOARD_PASSWORD set, so it is locked. Add one in the "
+                        "hosting settings and redeploy.", status_code=503)
     if settings.dashboard_password and not _password_ok(request.headers.get("authorization", "")):
         return Response("Password required.", status_code=401,
                         headers={"WWW-Authenticate": 'Basic realm="Agent Pipeline", charset="UTF-8"'})
