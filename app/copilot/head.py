@@ -7,33 +7,31 @@ import time
 
 from ..nlp import emails_in
 from ..store import now_iso
-from . import analytics, growth, inbox, knowledge, ops, playground, support, templates
+from . import analytics, knowledge, support, templates
 from .db import CopilotDB, new_id
-from .models import AgentResult, CampaignIn, SupportDraftIn
-from .workflow import build_graph, run_parallel
+from .models import AgentResult, SupportDraftIn
+from .workflow import build_graph
 
 BUSINESS_INTENTS = {
-    "support", "templates", "marketing", "inbox", "operations", "analytics",
-    "knowledge", "playground",
+    "support", "templates", "analytics", "knowledge",
 }
+
+
+def _wants_template_list(message: str) -> bool:
+    low = (message or "").lower()
+    if re.search(r"\b(create|write|prepare|draft|generate|make|banao|save)\b", low):
+        return False
+    return bool(re.search(r"\b(list|show|library)\b|^\s*templates?\s*$", low))
 
 
 def classify_rules(message: str) -> str:
     low = message.lower()
-    if re.search(r"\b(sop|checklist|onboarding|meeting summar|vendor|escalation workflow)\b", low):
-        return "operations"
-    if re.search(r"weekly (business )?report|performance report|analytics|monthly revenue|customer acquisition cost|\bcac\b|refund rate|campaign roi|\broi\b", low):
+    if re.search(r"weekly (business )?report|performance report|analytics|show stats", low):
         return "analytics"
-    if re.search(r"marketing strategy|content calendar|linkedin|competitor|campaign|audience|persona|newsletter|instagram|\bmarketing\b", low):
-        return "marketing"
-    if re.search(r"inbox|unread email|classify (this )?email", low):
-        return "inbox"
     writing = re.search(r"\b(write|draft|compose|email|mail|reply|likh)\b", low)
     if not writing and re.search(r"knowledge base|refund policy|cancellation policy|brand voice|company profile|\bfaqs?\b", low):
         return "knowledge"
-    if re.search(r"test (this|scenario)|playground|evaluate", low):
-        return "playground"
-    if re.search(r"template library|save as template|list templates|payment reminder template|create (a )?template|\btemplate for\b", low):
+    if re.search(r"template library|save as template|list templates|payment reminder template|(create|write|prepare|draft|generate|make) (a |an )?template|\btemplate for\b", low):
         return "templates"
     if re.search(r"refund|complaint|apology|payment fail|customer.*(mail|email)|mail likho", low):
         return "support"
@@ -70,10 +68,6 @@ class BusinessHead:
             return [self._support(message, wid)]
         if department == "templates":
             return [self._templates(message, wid)]
-        if department == "marketing":
-            return self._marketing(message, wid)
-        if department == "operations":
-            return [self._operations(message, wid)]
         if department == "analytics":
             data = analytics.report(self.db, self.store)
             return [AgentResult(agent="Analytics", task_id=wid, status="ok", input_summary=message[:200], output=data)]
@@ -83,23 +77,6 @@ class BusinessHead:
                                 input_summary=message[:200],
                                 output={"matches": hits, "note": "No company knowledge is stored yet. Upload the reviewer PDF on the Knowledge page."},
                                 sources=[{"id": h["id"], "title": h["title"], "kind": h["source_kind"]} for h in hits])]
-        if department == "inbox":
-            status = inbox.gmail_status()
-            stored = inbox.unanswered(self.db)
-            return [AgentResult(agent="Email intelligence", task_id=wid,
-                                status="ok" if status["available"] or stored else "blocked",
-                                input_summary=message[:200],
-                                output={**status, "unanswered": len(stored),
-                                        "note": status["note"] if not stored else f"{len(stored)} stored message(s) still need a reply."},
-                                errors=[] if status["available"] or stored else [status["note"]])]
-        if department == "playground":
-            def _play(text: str) -> str:
-                if classify_rules(text) == "playground":
-                    return "I can run a stored scenario or evaluate a department request."
-                return self.handle(text).get("reply", "")
-            row = playground.run_one(self.db, message, None, _play)
-            return [AgentResult(agent="Testing playground", task_id=wid, status="ok" if row["status"] == "PASS" else "blocked",
-                                input_summary=message[:200], output=row)]
         return []
 
     def compose_reply(self, department: str, steps: list[AgentResult]) -> str:
@@ -125,8 +102,14 @@ class BusinessHead:
         ), wid, llm=self.llm)
 
     def _templates(self, message: str, wid: str) -> AgentResult:
-        if re.search(r"create|generate|banao|make", message, re.I):
-            created = templates.generate(self.db, message)
+        if not _wants_template_list(message):
+            try:
+                created = templates.generate(self.db, message)
+            except ValueError as exc:
+                return AgentResult(agent="Template library", task_id=wid, status="needs_input",
+                                   input_summary=message[:200],
+                                   output={"missing": ["template purpose"], "note": str(exc)},
+                                   uncertainty=str(exc))
             return AgentResult(agent="Template library", task_id=wid, status="ok", input_summary=message[:200],
                                output={"created": created, "templates": [created],
                                        "note": "Saved as a reusable template. Missing variables will be asked for when it is filled."})
@@ -134,70 +117,6 @@ class BusinessHead:
         return AgentResult(agent="Template library", task_id=wid, status="ok", input_summary=message[:200],
                            output={"templates": [{"id": r["id"], "name": r["name"], "category": r["category"],
                                                   "variables": r["variables"]} for r in rows]})
-
-    def _marketing(self, message: str, wid: str) -> list[AgentResult]:
-        jobs = []
-        if re.search(r"competitor|research|market|strategy", message, re.I):
-            jobs.append(lambda: growth.research(self.db, message, self.search, wid))
-        if re.search(r"audience|persona|customer profile|strategy", message, re.I):
-            jobs.append(lambda: growth.audience(self.db, message, wid))
-        steps = run_parallel(jobs) if jobs else []
-        research = next((s for s in steps if s.agent == "Market research"), None)
-        low = message.lower()
-        wanted = []
-        if "linkedin" in low:
-            wanted.append("linkedin")
-        if re.search(r"promotional email|email announcement|campaign email|\bemail\b", low) and "linkedin" in low:
-            wanted.append("email")
-        elif re.search(r"promotional email|campaign email", low):
-            wanted.append("email")
-        if "instagram" in low:
-            wanted.append("instagram")
-        if "blog" in low:
-            wanted.append("blog")
-        for fmt in wanted:
-            steps.append(growth.content_piece(self.db, message, fmt, wid))
-        if re.search(r"calendar|2-week|two-week|content calendar", low) or (wanted and "campaign" in low):
-            steps.append(growth.content_calendar(self.db, message, wid))
-        elif re.search(r"content|newsletter", low) and not wanted:
-            steps.append(growth.content_calendar(self.db, message, wid))
-        if re.search(r"campaign", message, re.I) and "strategy" not in message.lower():
-            if len(message.split()) < 6:
-                steps.append(AgentResult(agent="Campaign manager", task_id=wid, status="needs_input",
-                                         input_summary=message, output={"missing": ["objective"]},
-                                         uncertainty="A campaign needs an objective."))
-            else:
-                created = growth.create_campaign(self.db, CampaignIn(name=message[:60], objective=message[:400]))
-                steps.append(AgentResult(agent="Campaign manager", task_id=wid, status="ok",
-                                         input_summary=message[:200],
-                                         output={"campaign": created, "published": False}))
-        if not steps or re.search(r"strategy|marketing", message, re.I):
-            steps.append(growth.strategy(self.db, message, wid, research))
-        return steps
-
-    def _operations(self, message: str, wid: str) -> AgentResult:
-        low = message.lower()
-        if re.search(r"\bsop\b", low):
-            result = ops.generate_sop(self.db, message, wid)
-            if re.search(r"test cases?", low):
-                created = []
-                for scenario in playground.scenarios(self.db)[:5]:
-                    created.append(scenario["id"])
-                result.output["test_cases"] = created
-            return result
-        if "checklist" in low or "onboarding" in low:
-            return ops.checklist(self.db, message, wid)
-        if "meeting" in low:
-            return ops.meeting_summary(self.db, message, wid)
-        if "vendor" in low:
-            return ops.vendor_draft(self.db, message, wid)
-        if "escalat" in low:
-            return ops.escalation(self.db, message, wid)
-        if "announce" in low:
-            return ops.announcement(self.db, message, wid)
-        if "improv" in low:
-            return ops.improve(self.db, message, wid)
-        return ops.generate_sop(self.db, message, wid)
 
     def _reply(self, department: str, steps: list[AgentResult]) -> str:
         parts = []
@@ -224,37 +143,9 @@ class BusinessHead:
                 ver = step.output.get("verification") or {}
                 parts.append(f"**{step.output['subject']}**\n\n{step.output['body']}\n\n"
                              f"Checks: {ver.get('status', 'not run')}. _{step.output['note']}_")
-            elif step.agent == "Operations":
-                parts.append(step.output.get("document", {}).get("body") or json.dumps(step.output)[:1500])
-            elif step.agent == "Market research":
-                findings = step.output.get("findings") or []
-                if findings:
-                    lines = ["**Research sources**"]
-                    for item in findings:
-                        lines.append(f"- {item.get('fact', '')} ({item.get('url', 'no url')})")
-                    lines.append(step.output.get("note") or "Facts are limited to retrieved sources.")
-                    parts.append("\n".join(lines))
-                else:
-                    parts.append(step.output.get("note") or step.uncertainty or "No research sources were retrieved.")
-            elif step.agent == "Marketing strategy":
-                recs = "\n".join(f"- {r}" for r in step.output.get("recommendations", []))
-                assumptions = "\n".join(f"- {a}" for a in step.output.get("assumptions", []))
-                extra = step.output.get("challenge") or ""
-                comparison = step.output.get("comparison") or ""
-                block = f"**Marketing strategy**\n\nRecommendations:\n{recs}\n\nAssumptions:\n{assumptions}"
-                if extra:
-                    block = extra + "\n\n" + block
-                if comparison:
-                    block = comparison + "\n\n" + block
-                parts.append(block)
             elif step.agent == "Analytics":
                 c = step.output["communication"]
-                unavailable = step.output.get("unavailable") or {}
-                missing_metrics = "; ".join(f"{k.replace('_', ' ')}: {v}" for k, v in unavailable.items())
-                parts.append(f"Stored runs: **{c['runs']}**. Estimated model cost: **${c['cost_usd']:.4f}**. "
-                             f"Unavailable metrics: {missing_metrics}")
-            elif step.agent == "Email intelligence":
-                parts.append(step.output.get("note") or json.dumps(step.output))
+                parts.append(f"Stored runs: **{c['runs']}**. Estimated model cost: **${c['cost_usd']:.4f}**.")
             elif step.agent == "Knowledge base":
                 matches = step.output.get("matches") or []
                 parts.append("\n".join(f"- {m['title']}: {m['body'][:500]}" for m in matches) or
@@ -274,19 +165,6 @@ class BusinessHead:
                 else:
                     rows = step.output.get("templates") or []
                     parts.append("Templates:\n" + "\n".join(f"- {r['name']} ({r['category']})" for r in rows))
-            elif step.agent == "Testing playground":
-                parts.append(f"Test {step.output.get('status')}: {step.output.get('explanation')}")
-            elif step.agent == "Content marketing":
-                if step.output.get("calendar"):
-                    days = "\n".join(
-                        f"- Day {d['day']}: {d['channel']} — {d['idea']} ({d['status']})"
-                        for d in step.output["calendar"])
-                    parts.append("**Content calendar (drafts only)**\n" + days + "\n\nNothing was published.")
-                else:
-                    parts.append(step.output.get("body") or step.output.get("note") or "Content drafts are ready.")
-            elif step.agent == "Campaign manager":
-                campaign = (step.output.get("campaign") or {})
-                parts.append(f"Campaign draft **{campaign.get('name', 'campaign')}** is saved. Published: false. Nothing was posted or sent.")
             elif step.errors:
                 parts.append("; ".join(step.errors))
             else:

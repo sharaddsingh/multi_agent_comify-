@@ -37,15 +37,14 @@ class Detail(BaseModel):
 class ChatIntent(BaseModel):
     """What the model returns. Checked by `ground` before anything uses it."""
     intent: Literal["create_message", "research", "verify_email", "run_status", "list_runs", "stats", "explain_flow",
-                    "send", "help", "other", "support", "templates", "marketing", "inbox", "operations",
-                    "analytics", "knowledge", "playground"] = Field(
+                    "send", "help", "other", "support", "templates",
+                    "analytics", "knowledge"] = Field(
         description="create_message: wants a message written to a person, or is giving or changing details of one. "
         "research: asks for information about a company, person or topic. verify_email: asks if an email address is right "
         "or wrong. run_status: what happened in / progress of a run. list_runs: recent runs. stats: totals, cost, approval "
         "rate. explain_flow: how this system works. send: wants an already written message sent. help: what can you do. "
-        "support: refund, complaint or other customer-support reply. templates: create, list or edit a reusable template. marketing: strategy, "
-        "campaign, content or competitor work. inbox: incoming email. operations: SOP, checklist or internal process. "
-        "analytics: business report from stored data. knowledge: company knowledge base. playground: test the system. "
+        "support: refund, complaint or other customer-support reply. templates: create, list or edit a reusable template. "
+        "analytics: business report from stored data. knowledge: company knowledge base. "
         "other: anything else.")
     also: list[Literal["research", "verify_email"]] = Field(
         default_factory=list, description="Extra jobs asked for in the same message, besides `intent`.")
@@ -126,7 +125,6 @@ Details:
 - Customer refund or complaint replies are intent "support", unless the user is filling a sendable message card.
 - Creating, listing or editing a reusable template is intent "templates". Do not ask for a recipient for that.
 - Questions about stored company policy, FAQs, brand voice or the knowledge base are "knowledge".
-- Marketing strategy, campaigns, content calendars and competitor work are "marketing". SOPs and checklists are "operations".
 - A weekly business report is "analytics". Company policy or knowledge-base edits are "knowledge".
 - If the user is asking normally, keep the answer in chat. Use channel "email" only when they ask to write or send mail.
 - Use intent "create_message" only when they want a message written to someone."""
@@ -302,12 +300,8 @@ def rule_intent(message: str) -> ChatIntent:
     if has("send", "bhej", "भेज") and not writing_customer and not (addressed or re.search(r"\b(?:e-?mail|message|mail) to\b", low)):
         return make("send", run_ref="latest")
     named_recipient = bool(re.search(r"\b(?:to|for)\s+[A-Za-z]", m))
-    if has("template") and has("create", "make", "generate", "banao", "save", "list", "library") and not has("email to", "mail to", "send"):
+    if has("template") and has("create", "make", "generate", "banao", "save", "list", "library", "write", "prepare", "draft") and not has("email to", "mail to", "send"):
         return make("templates")
-    if has("sop"):
-        return make("operations")
-    if re.search(r"monthly revenue|customer acquisition cost|\bcac\b|refund rate|campaign roi|\broi\b", low):
-        return make("analytics")
     if re.search(r"wants a refund|already been processed|approve my refund|haven'?t received my refund|customer email:", low):
         return make("support")
     if writing_customer and not addressed and not named_recipient:
@@ -318,18 +312,10 @@ def rule_intent(message: str) -> ChatIntent:
         return make("knowledge")
     if writing_customer or (has("refund", "complaint") and has("customer", "mail", "email")):
         return make("support")
-    if has("sop", "checklist", "onboarding", "meeting summary", "vendor"):
-        return make("operations")
-    if has("weekly report", "performance report", "analytics") or re.search(r"monthly revenue|refund rate|campaign roi|\broi\b", low):
+    if has("weekly report", "performance report", "analytics"):
         return make("analytics")
-    if has("marketing strategy", "content calendar", "linkedin", "competitor", "campaign", "newsletter", "marketing"):
-        return make("marketing")
-    if has("inbox", "unread"):
-        return make("inbox")
     if has("knowledge base", "refund policy", "brand voice"):
         return make("knowledge")
-    if has("playground", "test scenario"):
-        return make("playground")
     if has("template library", "list templates"):
         return make("templates")
     if q := re.match(r"\s*(?:please\s+)?(?:research|google|search(?: for)?|look up|find out about)\s+(.{2,200})", m, re.I | re.S):

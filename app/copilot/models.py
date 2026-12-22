@@ -6,8 +6,8 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 Department = Literal[
-    "support", "templates", "marketing", "inbox", "operations", "analytics",
-    "knowledge", "playground", "approvals", "pipeline",
+    "support", "templates", "analytics",
+    "knowledge", "approvals", "pipeline",
 ]
 FactKind = Literal["company", "researched", "assumption", "recommendation"]
 ApprovalAction = Literal[
@@ -115,3 +115,39 @@ class SupportDraftIn(Strict):
     order_id: str = Field(default="", max_length=80)
     refund_amount: str = Field(default="", max_length=40)
     kind: str = Field(default="refund_delay", max_length=40)
+
+
+class ConversationArtifact(Strict):
+    id: str
+    conversation_id: str
+    artifact_type: Literal["email_template", "email", "report", "document"]
+    title: str = ""
+    subject: str = ""
+    body: str
+    variables: list[str] = Field(default_factory=list)
+    recipient_email: str = ""
+    recipient_name: str = ""
+    status: Literal[
+        "draft", "selected", "approval_pending", "approved", "sent",
+        "DRAFT", "NEEDS_INFORMATION", "READY_FOR_REVIEW", "APPROVED",
+        "SENDING", "SENT", "FAILED", "REJECTED",
+    ] = "DRAFT"
+    source_id: str = ""
+    approval_id: str = ""
+    created_at: str
+    updated_at: str
+
+
+class ConversationState(Strict):
+    conversation_id: str
+    user_id: str = "founder"
+    current_task: str = ""
+    status: str = "idle"
+    selected_artifact_id: str = ""
+    recipient_email: str = ""
+    recipient_name: str = ""
+    subject: str = ""
+    pending_actions: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    instructions: list[str] = Field(default_factory=list)
+    values: dict[str, str] = Field(default_factory=dict)

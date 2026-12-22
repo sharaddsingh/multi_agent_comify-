@@ -1,1 +1,1 @@
-"""AI Business Head: departments that extend the existing communication pipeline."""
+"""AI Business Head: templates, knowledge, support drafts, analytics and approvals."""

@@ -52,12 +52,8 @@ def build_graph(head) -> Any:
         plans = {
             "support": ["Customer support", "Rule check", "Fact check", "Quality review"],
             "templates": ["Template library"],
-            "marketing": ["Market research", "Audience intelligence", "Marketing strategy", "Content marketing"],
-            "operations": ["Operations"],
             "analytics": ["Analytics"],
             "knowledge": ["Knowledge base"],
-            "inbox": ["Email intelligence"],
-            "playground": ["Testing playground"],
         }
         return {"plan": plans.get(dept, [])}
 

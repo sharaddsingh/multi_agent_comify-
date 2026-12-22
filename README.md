@@ -57,28 +57,11 @@ wants AI-written messages with an audit trail and a human sign-off.
 
 ## AI Business Head
 
-The chat is the main entry point. Ask in English, Hindi or Hinglish. The understanding agent picks a department: customer support, templates, marketing, inbox, operations, analytics, knowledge or the testing playground. Existing message requests still go through research, writing and the three checks.
+The chat is the main entry point. Ask in English, Hindi or Hinglish. The understanding agent picks customer support, templates, analytics or knowledge. Existing message requests still go through research, writing and the three checks.
 
 The Business Head runs a LangGraph workflow: understand, classify, retrieve company context, plan, execute specialists, then rule check, fact check and quality review. Support drafts cover refund acknowledgement, approval, rejection, confirmation, delay, status, complaints, apologies, payment failures, orders, follow-ups, feedback, escalation and retention. A refund email never issues a refund.
 
-Templates can be created, edited, searched, duplicated, filled, compared across versions and saved from a draft. Marketing can research, outline an audience, write a labelled strategy, draft content, build campaigns, import CSV recipients, create welcome/nurture sequences with A/B subjects, and hold a review queue. Nothing is marked published unless a connected platform confirms it.
-
-Inbox reading uses the Gmail API when `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` are set. SMTP still only sends approved mail. If Gmail API credentials are missing, sync reports that it is unavailable and imports nothing.
-
-Operations can save SOPs, checklists, meeting summaries, tasks, vendor drafts and escalation notes. The playground stores scenario reports and can rerun failed or regression tests. Analytics uses stored records only. Open rates, revenue and ROI stay unavailable until those sources are connected.
-
-Optional setup:
-
-| Setting | What it does |
-|---|---|
-| `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` | Authorised Gmail API inbox access. Without them, inbox sync reports that it is unavailable. |
-| `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_ID` | WhatsApp Business sending after approval. Unconfigured WhatsApp stays unavailable. |
-| `SLACK_BOT_TOKEN` | Slack posts after approval. Unconfigured Slack stays unavailable. |
-| `GOOGLE_SHEETS_ID` / `GOOGLE_SHEETS_TOKEN` | Live sheet reads. CSV upload works without Sheets. |
-| `GOOGLE_CALENDAR_ID` / `GOOGLE_CALENDAR_TOKEN` | Calendar events. Unconfigured calendar stays unavailable. |
-| `PAYMENT_PROVIDER` / `PAYMENT_API_KEY` | Verified refund execution after policy checks and named approval. Without them, refunds are refused. |
-| `COPILOT_ROLE` | `founder`, `approver`, `editor` or `viewer`. Default is founder. |
-| `DATABASE_URL` | Optional PostgreSQL URL. Local development keeps SQLite. |
+Templates can be created, edited, searched, duplicated, filled, compared across versions and saved from a draft. Asking the chat to write, prepare or create a template returns the full subject, body and variables. Asking to list templates returns the library names. Each conversation keeps the generated template or email, so a later "send it" uses that draft, shows the full email, and still waits for a person's approval. SMTP sends only after that named approval. Analytics uses stored records only.
 
 ## Quick start
 
@@ -153,9 +136,7 @@ Use a paid tier before putting real customer data through it.
 4. **Read the result card:** each check, the quality scores, and the exact text to be sent.
 5. **Send a test to yourself**, then **Send email**. You type your name and tick a
    confirmation box, and the approval is stored with your name.
-6. **Dashboard** (left menu, or the button above the chat) shows a marketing view: emails sent, received and
-   replied, cost, cost per reply, budget and campaigns. **It uses made-up sample data for now**
-   (`app/marketing.py`): replies and bounces aren't tracked yet.
+6. **Analytics** (left menu) shows stored message runs, model cost, templates and support drafts.
 7. **Review** in **Overview** (approval rate, time, cost, why runs stopped). **Export to
    spreadsheet** for reports, and delete old test runs.
 
@@ -252,7 +233,7 @@ These are by design or need more than code, so check them yourself:
 - **Claims about your own company aren't checked.** You are the source for those; read
   them in the preview.
 - **Chat messages aren't delivered.** Approved chat messages are saved to the outbox for
-  you to paste; there's no WhatsApp or Slack sender yet.
+  you to paste. Email is sent only after a named approval.
 - **One user at a time.** There are no separate accounts or roles; the optional password is
   shared. Runs execute inside the web server process.
 
@@ -355,7 +336,7 @@ land in spam. Only email people who expect to hear from you, and offer a way to 
 | `app/store.py` | SQLite storage for runs and steps (tokens, cost, timing, full JSON). |
 | `app/api.py` | FastAPI: runs, stats, export, chat, send gate, optional password. |
 | `app/cli.py` / `app/evals.py` | Run one request / evaluate a folder of requests. |
-| `app/copilot/` | Business Head departments, knowledge, approvals, inbox, playground and integrations. |
+| `app/copilot/` | Business Head templates, knowledge, support drafts, analytics, approvals and email send. |
 | `app/static/dashboard.html` | The web app, one file with no build step. |
 | `examples/` | Sample requests, used by the tests and the eval. |
 | `render.yaml` | One-click deploy settings for Render. |
@@ -394,6 +375,4 @@ Then open http://localhost:8001. Change `/mnt/d/Multi_agent` if your copy is som
 
 ## What's next
 
-- Authorise Gmail API, WhatsApp, Slack, Sheets, Calendar and a payment provider when those accounts are ready.
-- Move a multi-user deployment from SQLite to PostgreSQL with `DATABASE_URL`.
-- Keep adding playground scenarios as the company policies change.
+- Keep company knowledge current so support drafts and policy answers stay accurate.

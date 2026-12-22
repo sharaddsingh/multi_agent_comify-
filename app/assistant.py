@@ -9,8 +9,9 @@
 The assistant can't invent what an agent did, and it never authorises sending: that stays a separate,
 explicit step in the Send panel.
 
-The server keeps no chat state. Short-term memory (recent messages, a short note and the half-filled
-request) lives in the user's browser and comes back with each message; it is treated as untrusted data.
+Conversation turns, generated templates, email drafts and the current task are stored per conversation
+in the database. The browser still sends recent messages and the half-filled request; those are treated
+as untrusted data. Follow-ups such as "send it" use the stored artifact for that conversation.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .agents.emailcheck import EmailCheck, check_email
 from .agents.lookup import lookup
 from .agents.understanding import ChatIntent, DraftFields, Understanding, UnderstandingAgent
+from .copilot import conversation
 from .copilot.db import CopilotDB
 from .copilot.head import BUSINESS_INTENTS, BusinessHead, classify_rules
 from .copilot.mvp import unavailable_chat_reply
@@ -111,6 +113,7 @@ class ChatRequest(_Strict):
     draft: DraftFields = Field(default_factory=DraftFields)
     memory: str = Field(default="", max_length=1000)  # the note returned with the previous answer
     profile: Profile = Field(default_factory=Profile)  # who the user is, remembered from their last request
+    conversation_id: Optional[str] = Field(default=None, max_length=40)
 
 
 class SourceLink(BaseModel):
@@ -133,6 +136,10 @@ class ChatResponse(BaseModel):
     workflow_id: Optional[str] = None
     result: dict = Field(default_factory=dict)
     trace: Optional[dict] = None  # which agent called which; the API removes it outside development
+    conversation_id: Optional[str] = None
+    workflow_status: str = ""
+    artifact: dict = Field(default_factory=dict)
+    email_review: dict = Field(default_factory=dict)
 
 
 class Trace:
@@ -165,17 +172,7 @@ def _asks_to_mail(message: str) -> bool:
 
 def _template_request(message: str) -> bool:
     return bool(re.search(
-        r"template library|save as template|list templates|create (a )?template|\btemplate for\b|\btemplates?\b",
-        message or "", re.I))
-
-
-def _sop_request(message: str) -> bool:
-    return bool(re.search(r"\bsop\b", message or "", re.I))
-
-
-def _metrics_request(message: str) -> bool:
-    return bool(re.search(
-        r"monthly revenue|customer acquisition cost|\bcac\b|refund rate|campaign roi|\broi\b",
+        r"template library|save as template|list templates|(create|write|prepare|draft|generate|make) (a |an )?template|\btemplate for\b|\btemplates?\b",
         message or "", re.I))
 
 
@@ -213,8 +210,13 @@ class Assistant:
     # ---------- turn ----------
     def handle(self, req: ChatRequest) -> ChatResponse:
         trace, message, draft = Trace(), clean(req.message), req.draft.safe()
+        session = conversation.open_session(self.head.db, req.conversation_id, "founder")
+        state = conversation.load_state(session)
         if message.lower() in {"cancel", "reset", "clear", "start over"}:
-            return ChatResponse(intent="cancel", reply="Okay, I've cleared that request.", suggestions=["What can you do?"], trace=trace.dump())
+            state.current_task, state.status, state.pending_actions, state.missing = "", "idle", [], []
+            conversation.save_state(self.head.db, state)
+            return ChatResponse(intent="cancel", reply="Okay, I've cleared that request.", suggestions=["What can you do?"],
+                                trace=trace.dump(), conversation_id=state.conversation_id, workflow_status=state.status)
         t = time.perf_counter()
         flags = injection_flags(message)
         trace.add("Input guard", "Clean the text and look for injected instructions", t, "blocked" if flags else "ok",
@@ -222,17 +224,52 @@ class Assistant:
         if flags or not message:
             lang = "hindi" if re.search(r"[\u0900-\u097f]", message) else "english"
             return ChatResponse(intent="blocked", reply=INJECTION_TEXT[lang], draft=draft, memory=self._memory(req.memory),
-                                suggestions=["What can you do?"], trace=trace.dump())
+                                suggestions=["What can you do?"], trace=trace.dump(), conversation_id=state.conversation_id)
         missing = unavailable_chat_reply(message)
         if missing:
             return ChatResponse(intent="unavailable", reply=missing, draft=draft, memory=self._memory(req.memory),
-                                suggestions=["What can you do?"], trace=trace.dump())
+                                suggestions=["What can you do?"], trace=trace.dump(), conversation_id=state.conversation_id)
 
-        # Earlier messages come from the browser: drop any that carry instructions.
+        conversation.add_turn(self.head.db, state.conversation_id, state.user_id, "user", message)
+        conversation.remember_instruction(state, message)
+        artifacts = conversation.list_artifacts(self.head.db, state.conversation_id, state.user_id)
+        if artifacts and __import__("app.copilot.email_workflow", fromlist=["wants_fill"]).wants_fill(state, message):
+            from .copilot import email_workflow
+            handled = email_workflow.handle_fill(self.head.db, state, message)
+            if handled.get("handled"):
+                out = ChatResponse(intent=handled.get("intent") or "send", reply=handled["reply"], draft=draft,
+                                   suggestions=["What can you do?"], conversation_id=state.conversation_id,
+                                   workflow_status=state.status, artifact=handled.get("artifact") or {},
+                                   email_review=handled.get("email_review") or {},
+                                   result={"approval_id": handled.get("approval_id"), "verification": handled.get("verification")})
+                conversation.add_turn(self.head.db, state.conversation_id, state.user_id, "assistant", out.reply)
+                out.trace = trace.dump()
+                return out
+        follow = conversation.classify_follow_up(message)
+        if follow and artifacts:
+            handled = conversation.handle_follow_up(self.head.db, state, message)
+            if handled.get("handled"):
+                out = ChatResponse(intent=handled.get("intent") or "send", reply=handled["reply"], draft=draft,
+                                   suggestions=["What can you do?"], conversation_id=state.conversation_id,
+                                   workflow_status=state.status, artifact=handled.get("artifact") or {},
+                                   email_review=handled.get("email_review") or {},
+                                   result={"approval_id": handled.get("approval_id"), "verification": handled.get("verification")})
+                conversation.add_turn(self.head.db, state.conversation_id, state.user_id, "assistant", out.reply)
+                out.trace = trace.dump()
+                return out
+
+        # Earlier messages come from the browser, or from the stored conversation after a restart.
         turns = [{"role": h.role, "text": clean(h.text)[:1500]} for h in req.history if not injection_flags(h.text)]
+        if not turns:
+            turns = [{"role": row["role"], "text": clean(row["text"])[:1500]}
+                     for row in conversation.turns(self.head.db, state.conversation_id, state.user_id)
+                     if row["role"] in {"user", "assistant"} and not injection_flags(row["text"])]
+            if turns and turns[-1]["role"] == "user" and turns[-1]["text"] == message:
+                turns = turns[:-1]
         runs = [{k: r[k] for k in ("id", "recipient", "channel", "status")} for r in self.store.list_runs(8)]
+        memory_note = self._memory(req.memory) or conversation.context_note(self.head.db, state)
         t = time.perf_counter()
-        u = self.agent.understand(message, turns, draft, self._memory(req.memory), missing_fields(draft) if draft else [], runs)
+        u = self.agent.understand(message, turns, draft, memory_note, missing_fields(draft) if draft else [], runs)
         tried = "; ".join(f"{a['model']}: {a['status']}" + (f" ({a['ms'] / 1000:.1f} s)" if a["ms"] else "") for a in u.attempts)
         trace.add("Understanding agent", "Work out what the user means", t, "ok" if u.llm_used or not self.agent.use_llm else "fallback",
                   tried or "fixed rules, no AI", model=u.model, input_tokens=u.input_tokens, output_tokens=u.output_tokens, cost_usd=u.cost_usd)
@@ -249,10 +286,6 @@ class Assistant:
             department = "knowledge"
         if _template_request(message) and not re.search(r"\b(?:e-?mail|mail) to\b", message, re.I):
             department = "templates"
-        elif _sop_request(message):
-            department = "operations"
-        elif _metrics_request(message):
-            department = "analytics"
         elif not emails_in(message) and _business_support_case(message):
             department = "support"
         if department:
@@ -265,12 +298,20 @@ class Assistant:
                                suggestions=["What can you do?", "Show stats"])
         else:
             out = self._dispatch(u, req, message, draft, trace)
-        out.memory = self._memory(u.intent.memory_note) or self._memory(req.memory)
+        out.memory = self._memory(u.intent.memory_note) or self._memory(req.memory) or conversation.context_note(self.head.db, state)
         out.llm_used = u.llm_used
         if self.agent.use_llm and not u.llm_used:  # say so, rather than quietly giving a weaker answer
             capped = "spending cap" in str(u.attempts)
             out.reply += ("\n\n_The Gemini spending limit has been reached, so I read this with simple rules. Raise the limit at "
                           "aistudio.google.com/spend, or wait and try again._") if capped else "\n\n_The AI service is busy, so I read this with simple rules. If I missed something, please send it again in a moment._"
+        saved = conversation.capture_result(self.head.db, state, out.result or {})
+        if saved:
+            out.artifact = saved
+        state = conversation.load_state(conversation.open_session(self.head.db, state.conversation_id, state.user_id))
+        conversation.save_state(self.head.db, state)
+        conversation.add_turn(self.head.db, state.conversation_id, state.user_id, "assistant", out.reply)
+        out.conversation_id = state.conversation_id
+        out.workflow_status = state.status
         out.trace = trace.dump(u)
         return out
 

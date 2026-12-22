@@ -76,6 +76,18 @@ def test_create_template_stays_in_chat_and_does_not_ask_for_a_recipient(monkeypa
     assert "Subject: Update on your refund" in r["reply"]
     assert "Hi {{customer_name}}" in r["reply"]
     assert "{{order_id}}" in r["reply"]
+    written = say(client, "Write a template for a customer refund.")
+    assert written["intent"] == "templates"
+    assert "Customer refund update" in written["reply"]
+    assert "Subject: Update on your refund" in written["reply"]
+    assert "Hi {{customer_name}}" in written["reply"]
+    prepared = say(client, "Prepare a payment reminder template.")
+    assert prepared["intent"] == "templates"
+    assert "Payment reminder" in prepared["reply"]
+    assert "Invoice {{order_id}} is due" in prepared["reply"]
+    listed = say(client, "List templates")
+    assert listed["intent"] == "templates"
+    assert "Templates:" in listed["reply"]
 
 
 def test_normal_question_stays_in_chat(monkeypatch):

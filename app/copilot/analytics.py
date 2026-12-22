@@ -1,4 +1,4 @@
-"""Analytics from stored records only. Missing tracking stays unavailable."""
+"""Analytics from stored records only."""
 from __future__ import annotations
 
 import json
@@ -9,11 +9,8 @@ from .db import CopilotDB
 def report(db: CopilotDB, store) -> dict:
     stats = store.stats()
     templates = db.one("SELECT COUNT(*) AS n FROM templates WHERE deleted=0")["n"]
-    campaigns = db.query("SELECT status, COUNT(*) AS n FROM campaigns GROUP BY status")
     drafts = db.one("SELECT COUNT(*) AS n FROM generated")["n"]
     approvals = db.query("SELECT status, COUNT(*) AS n FROM approvals GROUP BY status")
-    tests = db.query("SELECT status, COUNT(*) AS n FROM test_runs GROUP BY status")
-    inbox = db.one("SELECT COUNT(*) AS n FROM inbox_messages")["n"]
     refund_drafts = db.one("SELECT COUNT(*) AS n FROM generated WHERE kind='support_draft'")["n"]
     return {
         "source": "stored_records",
@@ -28,21 +25,9 @@ def report(db: CopilotDB, store) -> dict:
             "agents": stats["agents"],
         },
         "templates": templates,
-        "campaigns": {r["status"]: r["n"] for r in campaigns},
         "support_drafts": refund_drafts,
         "generated": drafts,
         "approvals": {r["status"]: r["n"] for r in approvals},
-        "tests": {r["status"]: r["n"] for r in tests},
-        "inbox_messages": inbox,
-        "unavailable": {
-            "open_rate": "No email-open tracking is connected.",
-            "click_rate": "No click tracking is connected.",
-            "conversion_rate": "No conversion tracking is connected.",
-            "revenue": "No revenue source is connected.",
-            "customer_acquisition_cost": "No acquisition-cost source is connected.",
-            "refund_rate": "No refund-rate source is connected.",
-            "roi": "ROI needs revenue and spend from connected sources.",
-        },
         "recommendations": _recs(stats, approvals),
         "reports": {
             "daily": _period_note(db, "daily"),
@@ -60,9 +45,8 @@ def report(db: CopilotDB, store) -> dict:
 
 def _period_note(db: CopilotDB, period: str) -> dict:
     drafts = db.one("SELECT COUNT(*) AS n FROM generated")["n"]
-    tests = db.one("SELECT COUNT(*) AS n FROM test_runs")["n"]
-    return {"period": period, "generated": drafts, "tests": tests,
-            "note": "Counts come from stored records. Open rates and revenue stay unavailable."}
+    return {"period": period, "generated": drafts,
+            "note": "Counts come from stored records."}
 
 
 def _support_trends(db: CopilotDB) -> dict:
@@ -95,5 +79,5 @@ def _recs(stats: dict, approvals: list[dict]) -> list[str]:
     if pending:
         out.append(f"{pending} approval(s) are waiting for a person.")
     if not out:
-        out.append("No stored bottleneck stands out yet. Metrics that need tracking stay unavailable.")
+        out.append("No stored bottleneck stands out yet.")
     return out

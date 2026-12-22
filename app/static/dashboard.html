@@ -269,6 +269,7 @@
   .run-item .right { display: grid; justify-items: end; gap: 4px; }
   .run-item .dur { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .detail { display: grid; gap: 16px; }
+  .send-first { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: 0 0 0 3px var(--accent-soft); }
   .detail-head { padding: 18px 20px; display: grid; gap: 14px; }
   .dh-top { display: flex; align-items: flex-start; gap: 14px; }
   .dh-top .avatar { width: 44px; height: 44px; font-size: 15px; }
@@ -737,9 +738,9 @@ async function loadConfig() {
   const c = state.cfg = await getJSON("/api/config");
   if (localStorage.getItem("data_id") !== c.data_id) {
     // a fresh database: old chat messages would point at runs that no longer exist
-    ["chat.msgs", "chat.draft", "chat.announced", "chat.memory", "profile"].forEach((k) => localStorage.removeItem(k));
+    ["chat.msgs", "chat.draft", "chat.announced", "chat.memory", "chat.conversation", "profile"].forEach((k) => localStorage.removeItem(k));
     localStorage.setItem("data_id", c.data_id);
-    chat.msgs = []; chat.draft = {}; chat.memory = { note: "", ts: 0 }; chat.announced = new Set();
+    chat.msgs = []; chat.draft = {}; chat.memory = { note: "", ts: 0 }; chat.announced = new Set(); chat.conversationId = "";
     for (const k of Object.keys(profile)) delete profile[k];
     renderChat();
   }
@@ -751,7 +752,7 @@ async function loadConfig() {
 }
 
 /* ============ ASSISTANT ============ */
-const chat = { msgs: JSON.parse(localStorage.getItem("chat.msgs") || "[]"), draft: JSON.parse(localStorage.getItem("chat.draft") || "{}"), busy: false, announced: new Set(JSON.parse(localStorage.getItem("chat.announced") || "[]")), memory: JSON.parse(localStorage.getItem("chat.memory") || '{"note":"","ts":0}'), showTpl: false, abort: null, stopped: false, timedOut: false, editFrom: null };
+const chat = { msgs: JSON.parse(localStorage.getItem("chat.msgs") || "[]"), draft: JSON.parse(localStorage.getItem("chat.draft") || "{}"), busy: false, announced: new Set(JSON.parse(localStorage.getItem("chat.announced") || "[]")), memory: JSON.parse(localStorage.getItem("chat.memory") || '{"note":"","ts":0}'), conversationId: localStorage.getItem("chat.conversation") || "", showTpl: false, abort: null, stopped: false, timedOut: false, editFrom: null };
 /* Short-term memory: the last messages, the half-filled request and a short note, kept only in this browser.
    After a day without a message the agent starts fresh; the messages stay visible. */
 const MEMORY_TTL = 24 * 3600 * 1000, MEMORY_TURNS = 14;
@@ -760,7 +761,7 @@ function recall() {
   return chat.msgs.filter((m) => m.text && m.ts >= (chat.memory.from || 0)).slice(-MEMORY_TURNS).map((m) => ({ role: m.role === "user" ? "user" : "assistant", text: m.text.slice(0, 1500) }));
 }
 const profile = JSON.parse(localStorage.getItem("profile") || "{}");
-const saveChat = () => { localStorage.setItem("chat.msgs", JSON.stringify(chat.msgs.slice(-80).map((m, i, all) => m.trace && i < all.length - 20 ? { ...m, trace: undefined } : m))); localStorage.setItem("chat.memory", JSON.stringify(chat.memory)); localStorage.setItem("chat.draft", JSON.stringify(chat.draft)); localStorage.setItem("chat.announced", JSON.stringify([...chat.announced].slice(-200))); };
+const saveChat = () => { localStorage.setItem("chat.msgs", JSON.stringify(chat.msgs.slice(-80).map((m, i, all) => m.trace && i < all.length - 20 ? { ...m, trace: undefined } : m))); localStorage.setItem("chat.memory", JSON.stringify(chat.memory)); localStorage.setItem("chat.draft", JSON.stringify(chat.draft)); localStorage.setItem("chat.announced", JSON.stringify([...chat.announced].slice(-200))); if (chat.conversationId) localStorage.setItem("chat.conversation", chat.conversationId); else localStorage.removeItem("chat.conversation"); };
 function md(text) {
   const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|\W)_(.+?)_(?=\W|$)/g, "$1<i>$2</i>")
     .replace(/`([0-9a-f]{12})`/g, '<code class="runlink" data-run="$1" title="Open run">open</code>').replace(/`(.+?)`/g, "<code>$1</code>");
@@ -818,6 +819,27 @@ function miniRun(r) {
   return `<div class="top"><b>${esc(r.recipient)} · ${esc(r.channel)}</b>${pill(r.status)}<span class="muted" style="font-size:12px">${fmtMs(elapsedOf(r))}</span></div>
     <div class="mini-steps">${nodeStates(r).map((n) => `<div class="${n.st}"><i></i>${esc(n.a.name)}</div>`).join("")}</div>`;
 }
+function emailReviewCard(review) {
+  if (!review || !review.id) return "";
+  const missing = (review.missing || []).join(", ") || "none";
+  const can = !!review.can_approve;
+  return `<div class="card section" data-email-card="${esc(review.id)}" style="margin-top:10px">
+    <div class="section-h"><h3>Email review</h3><span class="muted">${esc(review.workflow_status || "")}</span></div>
+    <p><b>Recipient:</b> ${esc(review.recipient_name || "not given")} · ${esc(review.recipient_email || "not given")}</p>
+    <p><b>Subject:</b> ${esc(review.subject || "")}</p>
+    <pre style="white-space:pre-wrap">${esc(review.body || "")}</pre>
+    <p><b>Missing variables:</b> ${esc(missing)}</p>
+    <p><b>Validation:</b> ${esc(review.validation_status || "not run")}</p>
+    ${review.send_error ? `<p><b>Send error:</b> ${esc(review.send_error)}</p>` : ""}
+    <label>Edit subject<input data-email-subject="${esc(review.id)}" value="${esc(review.subject || "")}"></label>
+    <label>Edit draft<textarea data-email-body="${esc(review.id)}" rows="8">${esc(review.body || "")}</textarea></label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button type="button" class="btn btn-ghost btn-sm" data-email-edit="${esc(review.id)}">Save edit</button>
+      <button type="button" class="btn btn-primary btn-sm" data-email-send="${esc(review.id)}" ${can ? "" : "disabled"}>Approve &amp; Send</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-email-reject="${esc(review.id)}">Reject/Cancel</button>
+    </div>
+  </div>`;
+}
 function renderChat() {
   const box = $("#chat");
   if (!chat.msgs.length) {
@@ -829,7 +851,7 @@ function renderChat() {
     const lastUser = [...chat.msgs].map((m, i) => m.role === "user" ? i : -1).filter((i) => i >= 0).pop();
     box.innerHTML = chat.msgs.map((m, i) => `<div class="msg ${m.role === "user" ? "user" : "bot"}">
       <div class="who">${m.role === "user" ? esc(initials(profile.sender_name || "You")) : icon("bot", 17)}</div>
-      <div class="bubble">${m.role === "user" ? esc(m.text) : md(m.text)}${(m.sources || []).length ? `<div class="srcs">${m.sources.map((x) => `<a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.id)} · ${esc(x.title || x.url)}</a>`).join("")}</div>` : ""}${m.confirm ? confirmCard(m) : ""}${m.run_id ? `<div class="mini-run" data-run-card="${esc(m.run_id)}">${miniRun(state.runCache[m.run_id])}</div>` : ""}${m.result ? resultCard(m) : ""}${m.role === "user" && i === lastUser ? `<div class="msg-actions"><button type="button" class="btn btn-ghost btn-sm" data-edit-last="1">Edit</button></div>` : ""}<span class="time">${clock(m.ts)}</span></div></div>`).join("")
+      <div class="bubble">${m.role === "user" ? esc(m.text) : md(m.text)}${(m.sources || []).length ? `<div class="srcs">${m.sources.map((x) => `<a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.id)} · ${esc(x.title || x.url)}</a>`).join("")}</div>` : ""}${m.confirm ? confirmCard(m) : ""}${m.email_review ? emailReviewCard(m.email_review) : ""}${m.run_id ? `<div class="mini-run" data-run-card="${esc(m.run_id)}">${miniRun(state.runCache[m.run_id])}</div>` : ""}${m.result ? resultCard(m) : ""}${m.role === "user" && i === lastUser ? `<div class="msg-actions"><button type="button" class="btn btn-ghost btn-sm" data-edit-last="1">Edit</button></div>` : ""}<span class="time">${clock(m.ts)}</span></div></div>`).join("")
       + (chat.busy ? `<div class="msg bot"><div class="who">${icon("bot", 17)}</div><div class="bubble"><div class="thinking"><span class="typing"><span></span><span></span><span></span></span><span id="thinking" role="status"><span>${thinkingText()[0]}</span> <span class="secs" aria-hidden="true">${thinkingText()[1]}</span></span><button type="button" class="btn btn-ghost btn-sm" data-stop-chat="1">Stop</button></div></div></div>` : "");
   renderAi();
   }
@@ -855,6 +877,27 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("[data-stop-chat]")) { stopChat(); return; }
   if (e.target.closest("[data-edit-last]")) { editLastMessage(); return; }
   const say = e.target.closest("[data-say]"); if (say) { e.preventDefault(); sendChat(say.dataset.say); return; }
+  const emailEdit = e.target.closest("[data-email-edit]");
+  const emailSend = e.target.closest("[data-email-send]");
+  const emailReject = e.target.closest("[data-email-reject]");
+  if (emailEdit || emailSend || emailReject) {
+    const id = (emailEdit || emailSend || emailReject).dataset.emailEdit || (emailEdit || emailSend || emailReject).dataset.emailSend || (emailEdit || emailSend || emailReject).dataset.emailReject;
+    const who = (emailSend || emailReject) ? prompt("Your name") : "";
+    if ((emailSend || emailReject) && !who) return;
+    const subject = document.querySelector(`[data-email-subject="${id}"]`)?.value || "";
+    const body = document.querySelector(`[data-email-body="${id}"]`)?.value || "";
+    const req = emailEdit
+      ? postJSON("/api/email-drafts/" + id + "/edit", { subject, body })
+      : emailSend
+        ? postJSON("/api/email-drafts/" + id + "/approve-send", { confirm: true, authorized_by: who })
+        : postJSON("/api/email-drafts/" + id + "/reject", { confirm: false, authorized_by: who });
+    req.then((review) => {
+      chat.msgs.push({ role: "bot", ts: Date.now(), text: review.sent ? "Email sent to " + review.recipient_email + "." : (review.workflow_status === "REJECTED" ? "The email was rejected. Nothing was sent." : "The draft was updated. Nothing was sent."), email_review: review });
+      saveChat(); renderChat();
+      if (state.view === "approvals") loadDepartment("approvals");
+    }).catch((err) => toast(err.message, true));
+    return;
+  }
   const st = e.target.closest("[data-start]"); if (st) { startFromCard(+st.dataset.start, st); return; }
   const rt = e.target.closest("[data-retry]"); if (rt) { const old = state.runCache[rt.dataset.retry]; if (old) { chat.msgs.push({ role: "bot", ts: Date.now(), text: "Running the same request again.", confirm: old.requirement }); renderChat(); startFromCard(chat.msgs[chat.msgs.length - 1].ts, rt); } return; }
   const op = e.target.closest("[data-open],[data-run]"); if (op) { openRun(op.dataset.open || op.dataset.run); return; }
@@ -897,13 +940,14 @@ async function sendChat(text) {
   $("#chatInput").value = ""; autosize();
   try {
     const r = await getJSON("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: chat.abort.signal,
-      body: JSON.stringify({ message: text, history, draft, memory: chat.memory.note, profile: { sender_name: profile.sender_name || null, sender_org: profile.sender_org || null } }) });
+      body: JSON.stringify({ message: text, history, draft, memory: chat.memory.note, conversation_id: chat.conversationId || null, profile: { sender_name: profile.sender_name || null, sender_org: profile.sender_org || null } }) });
     if (chat.stopped) return;
+    if (r.conversation_id) chat.conversationId = r.conversation_id;
     chat.memory = { ...chat.memory, note: r.memory || "", ts: Date.now() };
     chat.draft = r.draft || {};
     if (r.confirm) chat.msgs.forEach((m) => { if (m.confirm && !m.started) m.superseded = true; });
     if (r.intent === "cancel") chat.msgs.forEach((m) => { if (m.confirm && !m.started) m.superseded = true; });
-    chat.msgs.push({ role: "bot", text: r.reply, run_id: r.intent === "create_message" ? null : r.run_id, confirm: r.confirm || null, suggestions: r.suggestions, sources: r.sources, trace: r.trace || undefined, ts: Date.now() });
+    chat.msgs.push({ role: "bot", text: r.reply, run_id: r.intent === "create_message" ? null : r.run_id, confirm: r.confirm || null, email_review: r.email_review && r.email_review.id ? r.email_review : null, suggestions: r.suggestions, sources: r.sources, trace: r.trace || undefined, ts: Date.now() });
     if (r.run_id && r.intent !== "create_message") { state.flowRun = r.run_id; state.flowSig = ""; chat.announced.add(r.run_id); }
   } catch (e) {
     if (chat.stopped) chat.msgs.push({ role: "bot", text: "Stopped.", ts: Date.now() });
@@ -915,7 +959,7 @@ function autosize() { const t = $("#chatInput"); t.style.height = "auto"; t.styl
 $("#chatInput").addEventListener("input", autosize);
 $("#chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(e.target.value); } });
 $("#composer").onsubmit = (e) => { e.preventDefault(); if (chat.busy) stopChat(); else sendChat($("#chatInput").value); };
-$("#clearChat").onclick = () => { if (!chat.msgs.length || confirm("Clear this conversation? Your runs are kept.")) { if (chat.busy) stopChat(); chat.msgs = []; chat.draft = {}; chat.memory = { note: "", ts: 0 }; chat.editFrom = null; saveChat(); renderChat(); } };
+$("#clearChat").onclick = () => { if (!chat.msgs.length || confirm("Clear this conversation? Your runs are kept.")) { if (chat.busy) stopChat(); chat.msgs = []; chat.draft = {}; chat.memory = { note: "", ts: 0 }; chat.conversationId = ""; chat.editFrom = null; saveChat(); renderChat(); } };
 
 /* ---------- waiting: say what is going on, and for how long ---------- */
 function thinkingText() {
@@ -1112,19 +1156,24 @@ async function loadDetail() {
       <div class="stepper">${nodeStates(r).map((n) => `<div class="node ${n.st} ${n.st === "ok" ? "done" : ""}"><div class="ring">${icon(nodeIcon(n), 16)}</div><div class="name">${n.a.name}</div><div class="layer">${n.a.layer}</div><div class="nmeta">${n.st === "running" ? "working…" : n.s ? fmtMs(n.s.duration_ms) + (n.n > 1 ? ` · ${n.n}×` : "") : "not run"}</div></div>`).join("")}</div>
       <div class="stats"><div><div class="label">Duration</div><div class="value" id="elapsed">${fmtMs(elapsedOf(r))}</div></div><div><div class="label">Attempts</div><div class="value">${r.attempts}</div></div>
         <div><div class="label">Checks passed</div><div class="value">${r.validation ? (r.validation.checks_run.length - new Set(r.validation.errors.map((e) => e.code)).size) + " / " + r.validation.checks_run.length : "–"}</div></div><div><div class="label">Quality</div><div class="value">${r.quality ? avgScore(r.quality) + " / 5" : "–"}</div></div></div></div>
+    <div class="card section send-first" id="sendPanel"><div class="section-h"><h3>Send</h3>${pill(r.send_status === "not_sent" ? "pending" : "ok", { not_sent: "Not sent", sent: "Sent", authorized: "In outbox" }[r.send_status] || r.send_status)}</div>${sendCard(r)}</div>
     <div class="grid-detail">
       <div class="stack">
         <div class="card section"><div class="section-h"><h3>Message</h3>${r.validation ? pill(r.validation.status, r.validation.status === "PASS" ? "Rules passed" : "Rules failed") : ""}</div>${messageCard(r)}</div>
         <div class="card section"><div class="section-h"><h3>Agent timeline</h3><span class="hint">${r.steps.length} steps</span></div>${timelineCard(r)}</div>
       </div>
       <div class="stack">
-        <div class="card section"><div class="section-h"><h3>Send</h3>${pill(r.send_status === "not_sent" ? "pending" : "ok", { not_sent: "Not sent", sent: "Sent", authorized: "In outbox" }[r.send_status] || r.send_status)}</div>${sendCard(r)}</div>
         <div class="card section"><div class="section-h"><h3>Quality scores</h3><span class="hint">Layer 3</span></div>${qualityCard(r.quality)}</div>
         <div class="card section"><div class="section-h"><h3>Fact check</h3><span class="hint">Layer 3</span></div>${factCard(r.factcheck)}</div>
         <div class="card section"><div class="section-h"><h3>Validation</h3><span class="hint">Layer 2</span></div>${validationCard(r.validation)}</div>
         <div class="card section"><div class="section-h"><h3>Research</h3><span class="hint">Layer 1</span></div>${researchCard(r.research)}</div>
       </div></div>`;
   $$("details", el).forEach((d) => { if (open.has(d.dataset.key)) d.open = true; });
+  if (state.scrollRun !== r.id) {
+    state.scrollRun = r.id;
+    const main = document.querySelector(".main");
+    if (main) main.scrollTop = 0;
+  }
   const del = $("#delRun");
   if (del) del.onclick = async () => {
     if (!confirm(`Delete the run for ${r.recipient}? Its message and trace are removed for good.`)) return;
@@ -1152,113 +1201,19 @@ async function loadDetail() {
   }
 }
 
-/* ============ MARKETING DASHBOARD (sample data) ============ */
-const mk = { days: 30, campaign: "", metric: "sent", status: "all", data: null };
-const inr = (v, d = 0) => v == null ? "–" : "₹" + Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
-const day = (iso) => new Date(iso + "T00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-const MK_METRIC = { sent: "Sent", received: "Received", replied: "Replied", cost: "Cost" };
-const MK_STATUS = { all: "All", interested: "Interested", replied: "Replied", no_reply: "No reply yet", not_received: "Not received" };
-const MK_PILL = { interested: "APPROVED", replied: "RUNNING", no_reply: "", not_received: "REJECTED" };
-async function loadMarketing() {
+/* ============ ANALYTICS ============ */
+async function loadAnalytics() {
   try {
     const d = await getJSON("/api/analytics");
-    mk.data = d;
     const c = d.communication || {};
     $("#mkBody").innerHTML = `<div class="mk-kpis">
       <div class="card kpi"><div class="label">Message runs</div><div class="value">${c.runs || 0}</div><div class="sub">Stored pipeline runs</div></div>
       <div class="card kpi"><div class="label">Model cost</div><div class="value">$${(c.cost_usd || 0).toFixed(4)}</div><div class="sub">From stored steps</div></div>
       <div class="card kpi"><div class="label">Templates</div><div class="value">${d.templates || 0}</div></div>
-      <div class="card kpi"><div class="label">Support drafts</div><div class="value">${d.support_drafts || 0}</div></div>
-      <div class="card kpi"><div class="label">Inbox messages</div><div class="value">${d.inbox_messages || 0}</div></div></div>
+      <div class="card kpi"><div class="label">Support drafts</div><div class="value">${d.support_drafts || 0}</div></div></div>
       <div class="card section"><div class="section-h"><h3>Recommendations from stored data</h3></div>${(d.recommendations || []).map((r) => `<p>${esc(r)}</p>`).join("")}</div>`;
   } catch (e) { $("#mkBody").innerHTML = `<div class="card empty"><div class="big">The dashboard didn't load</div>${esc(e.message)}</div>`; }
 }
-function mkChange(now, before, lowerIsBetter, points) {
-  if (now == null || !before) return "";
-  const diff = points ? now - before : 100 * (now - before) / before;
-  const text = `${Math.abs(diff).toFixed(points ? 1 : 0)}${points ? " points" : "%"}`;
-  if (Number(Math.abs(diff).toFixed(points ? 1 : 0)) === 0) return `Same as the previous ${mk.days} days`;
-  const tone = lowerIsBetter == null || Math.abs(diff) < 1 ? "var(--ink-2)" : (diff < 0) === lowerIsBetter ? "var(--ok)" : "var(--fail)";
-  return `<span style="color:${tone};font-weight:600">${diff > 0 ? "▲" : "▼"} ${text}</span> vs previous ${mk.days} days`;
-}
-function mkTodo(d) {
-  const t = d.totals, b = d.budget, out = [], add = (ic, c, html) => out.push(`<li><span style="color:var(--${c})">${icon(ic, 16)}</span><div>${html}</div></li>`);
-  if (t.interested) add("mail", "ok", `<b>${t.interested} ${t.interested === 1 ? "person is" : "people are"} interested.</b> Write back first.`);
-  const c = d.campaigns.filter((x) => x.replied && x.received >= 20), best = c[0], worst = d.campaigns.filter((x) => x.received >= 20).at(-1);
-  if (best && worst && best !== worst) {
-    add("check", "ok", `<b>${esc(best.name)}</b> works best: ${best.reply_rate}% reply${best.cost_per_reply ? `, ${inr(best.cost_per_reply, 2)} per reply` : ""}.`);
-    add("redo", "fail", `<b>${esc(worst.name)}</b> is weakest: ${worst.reply_rate}% reply. Change the message or pause it.`);
-  }
-  const lost = [...d.campaigns].filter((x) => x.sent >= 20).sort((x, y) => x.received_rate - y.received_rate)[0];
-  if (lost && lost.received_rate < 92) add("x", "err", `<b>${lost.not_received} emails didn't arrive</b> in ${esc(lost.name)}. Clean up that address list.`);
-  if (b.forecast > b.limit) add("info", "warn", `At this pace ${esc(b.month)} will cost <b>${inr(b.forecast)}</b>, over the ${inr(b.limit)} budget.`);
-  return out.join("") || '<li class="muted">Nothing needs your attention.</li>';
-}
-function mkChart(d) {
-  const W = mk.width || 760, H = 220, L = 44, B = 24, T = 18, k = mk.metric, rows = d.trend, fmt = (v) => k === "cost" ? inr(v) : fmtInt(v);
-  const top = Math.max(1, ...rows.map((r) => r[k])), raw = top / 4, mag = 10 ** Math.floor(Math.log10(raw));
-  let step = [1, 2, 5, 10].map((x) => x * mag).find((x) => x >= raw); if (k !== "cost") step = Math.max(1, Math.ceil(step));
-  const max = step * Math.ceil(top / step), y = (v) => T + (H - T - B) * (1 - v / max), slot = (W - L) / rows.length, w = Math.min(24, slot * .7);
-  let grid = ""; for (let v = 0; v <= max + 1e-9; v += step) grid += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`;
-  const every = Math.ceil(rows.length / 8), peak = rows.findIndex((r) => r[k] === top);
-  const label = (r) => r.from === r.to ? day(r.from) : `${day(r.from)} – ${day(r.to)}`;
-  const cols = rows.map((r, i) => { const x = L + slot * i + (slot - w) / 2, h = y(0) - y(r[k]), q = Math.min(4, h, w / 2);
-    return `<g><path class="col" d="M${x},${y(0)}v${-(h - q)}q0,${-q} ${q},${-q}h${w - 2 * q}q${q},0 ${q},${q}v${h - q}z"/>${i === peak && r[k] ? `<text x="${x + w / 2}" y="${y(r[k]) - 6}" text-anchor="middle" style="fill:var(--ink);font-weight:600">${fmt(r[k])}</text>` : ""}
-      <rect class="hit" data-i="${i}" tabindex="0" role="img" aria-label="${esc(label(r))}: ${esc(fmt(r[k]))} ${MK_METRIC[k].toLowerCase()}" x="${L + slot * i}" y="${T}" width="${slot}" height="${H - T - B}"/>${i % every === 0 ? `<text x="${x + w / 2}" y="${H - 6}" text-anchor="middle">${day(r.from)}</text>` : ""}</g>`; }).join("");
-  return `<div class="mk-chart" id="mkChart"><svg viewBox="0 0 ${W} ${H}">${grid}${cols}</svg><div class="mk-tip" hidden></div></div>
-    <details class="mk-table"><summary>Show as a table</summary><div class="mk-scroll" style="max-height:260px;overflow:auto"><table><thead><tr><th>${d.step_days > 1 ? "Week" : "Day"}</th><th class="r">Sent</th><th class="r">Received</th><th class="r">Replied</th><th class="r">Cost</th></tr></thead><tbody>${[...rows].reverse().map((r) => `<tr><td>${label(r)}</td><td class="r">${r.sent}</td><td class="r">${r.received}</td><td class="r">${r.replied}</td><td class="r">${inr(r.cost, 2)}</td></tr>`).join("")}</tbody></table></div></details>`;
-}
-function mkTip(e) {
-  const box = $("#mkChart"), tip = box?.querySelector(".mk-tip"), hit = e.target.closest?.(".hit"); if (!tip) return;
-  if (!hit) { tip.hidden = true; return; }
-  const r = mk.data.trend[+hit.dataset.i], a = hit.getBoundingClientRect(), b = box.getBoundingClientRect();
-  tip.innerHTML = `<div class="muted">${r.from === r.to ? day(r.from) : `${day(r.from)} – ${day(r.to)}`}</div><b>${mk.metric === "cost" ? inr(r.cost, 2) : fmtInt(r[mk.metric])}</b> ${MK_METRIC[mk.metric].toLowerCase()}<div class="muted">${Object.keys(MK_METRIC).filter((k) => k !== mk.metric).map((k) => `${MK_METRIC[k]} ${k === "cost" ? inr(r.cost, 2) : r[k]}`).join(" · ")}</div>`;
-  tip.hidden = false; const x = a.left - b.left + a.width / 2 - tip.offsetWidth / 2;
-  tip.style.left = Math.max(0, Math.min(b.width - tip.offsetWidth, x)) + "px"; tip.style.top = "-34px";
-}
-function renderMarketing() {
-  return loadMarketing();
-  const d = mk.data; if (!d) return; const t = d.totals, p = d.previous, b = d.budget, used = 100 * b.spent / b.limit;
-  $$("#mkDays button").forEach((x) => x.setAttribute("aria-pressed", +x.dataset.d === mk.days));
-  if ($("#mkCampaign").options.length === 1) $("#mkCampaign").insertAdjacentHTML("beforeend", d.campaign_names.map((c) => `<option>${esc(c)}</option>`).join(""));
-  const kpi = (label, value, sub, change) => `<div class="card kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div><div class="sub">${change}</div></div>`;
-  const bar = (label, v, max, text) => `<div class="mk-row"><span>${label}</span><div class="mk-bar"><span style="width:${max ? 100 * v / max : 0}%"></span></div><b>${text}</b></div>`;
-  const parts = Object.entries(d.cost_parts), partMax = Math.max(...parts.map((x) => x[1]));
-  $("#mkBody").innerHTML = `<div class="mk-kpis">
-      ${kpi("Emails sent", fmtInt(t.sent), `${inr(t.cost_per_email, 2)} per email`, mkChange(t.sent, p.sent))}
-      ${kpi("Received", fmtInt(t.received), `${t.received_rate ?? "–"}% of sent, ${t.not_received} didn't arrive`, mkChange(t.received_rate, p.received_rate, false, true))}
-      ${kpi("Replied", fmtInt(t.replied), `${t.reply_rate ?? "–"}% of received`, mkChange(t.reply_rate, p.reply_rate, false, true))}
-      ${kpi("Total cost", inr(t.cost), "AI writing, research and checks", mkChange(t.cost, p.cost))}
-      ${kpi("Cost per reply", inr(t.cost_per_reply, 2), `${t.interested} of ${t.replied} replies are interested`, mkChange(t.cost_per_reply, p.cost_per_reply, true))}</div>
-    <div class="mk-grid">
-      <div class="card section"><div class="section-h"><h3>${MK_METRIC[mk.metric]} per ${d.step_days > 1 ? "week" : "day"}</h3><div class="seg" id="mkMetric" role="group" aria-label="Show">${Object.entries(MK_METRIC).map(([k, l]) => `<button data-m="${k}" aria-pressed="${k === mk.metric}">${l}</button>`).join("")}</div></div><div id="mkTrend"></div>
-        <div class="muted" style="font-size:12px;margin-top:8px">Replies are counted on the day the email was sent, so the last few days can still go up.</div></div>
-      <div class="card section"><div class="section-h"><h3>What to do next</h3></div><ul class="mk-todo">${mkTodo(d)}</ul></div>
-    </div>
-    <div class="mk-grid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">
-      <div class="card section"><div class="section-h"><h3>From sent to interested</h3></div>${bar("Sent", t.sent, t.sent, fmtInt(t.sent))}${bar("Received", t.received, t.sent, fmtInt(t.received))}${bar("Replied", t.replied, t.sent, fmtInt(t.replied))}${bar("Interested", t.interested, t.sent, fmtInt(t.interested))}</div>
-      <div class="card section"><div class="section-h"><h3>Where the money went</h3></div>${parts.map(([k, v]) => bar(k, v, partMax, inr(v))).join("")}</div>
-      <div class="card section"><div class="section-h"><h3>${esc(b.month)} budget</h3><span class="hint">All campaigns</span></div><div class="value" style="font-size:24px;font-weight:650">${inr(b.spent)} <span class="muted" style="font-size:13px;font-weight:500">of ${inr(b.limit)}</span></div>
-        <div class="mk-meter" role="img" aria-label="${used.toFixed(0)}% of the budget used"><span style="width:${Math.min(100, used)}%"></span></div><div class="muted" style="font-size:12.5px">${used.toFixed(0)}% used. At this pace the month ends at ${inr(b.forecast)}.</div></div>
-    </div>
-    <div class="card section" style="margin-bottom:14px"><div class="section-h"><h3>Campaigns</h3><span class="hint">Best reply rate first</span></div><div class="mk-scroll"><table><thead><tr><th>Campaign</th><th class="r">Sent</th><th class="r">Received</th><th class="r">Replied</th><th class="r">Reply rate</th><th class="r">Interested</th><th class="r">Cost</th><th class="r">Cost per reply</th></tr></thead>
-      <tbody>${d.campaigns.map((c) => `<tr><td><b>${esc(c.name)}</b></td><td class="r">${c.sent}</td><td class="r">${c.received}</td><td class="r">${c.replied}</td><td class="r">${c.reply_rate ?? "–"}${c.reply_rate == null ? "" : "%"}</td><td class="r">${c.interested}</td><td class="r">${inr(c.cost)}</td><td class="r">${inr(c.cost_per_reply, 2)}</td></tr>`).join("")}</tbody></table></div></div>
-    <div class="card section"><div class="section-h"><h3>Latest emails</h3><div class="filters" id="mkStatus">${Object.entries(MK_STATUS).map(([k, l]) => `<button class="filter" data-s="${k}" aria-pressed="${k === mk.status}">${l}</button>`).join("")}</div></div><div class="mk-scroll"><table><thead><tr><th>Person</th><th>Campaign</th><th>Sent</th><th>Status</th><th>Replied on</th><th class="r">Cost</th></tr></thead>
-      <tbody>${d.recent[mk.status].map((e) => `<tr><td><b>${esc(e.name)}</b> <span class="muted">${esc(e.org)}</span></td><td>${esc(e.campaign)}</td><td>${day(e.sent)}</td><td><span class="pill ${MK_PILL[e.status] ? "s-" + MK_PILL[e.status] : "mk-idle"}">${MK_STATUS[e.status]}</span></td><td>${e.replied ? day(e.replied) : "–"}</td><td class="r">${inr(e.cost, 2)}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">No emails with this status in this period.</td></tr>'}</tbody></table></div></div>`;
-  const open = mk.tableOpen; mk.width = Math.max(260, $("#mkTrend").clientWidth); $("#mkTrend").innerHTML = mkChart(d); // drawn at its real width
-  const table = $("#mkTrend details"); table.open = !!open; table.ontoggle = () => mk.tableOpen = table.open;
-}
-$("#view-dashboard").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-d],[data-m],[data-s]"); if (!b) return;
-  if (b.dataset.d) { mk.days = +b.dataset.d; loadMarketing(); return; }
-  const sel = b.dataset.m ? `[data-m="${b.dataset.m}"]` : `[data-s="${b.dataset.s}"]`;
-  if (b.dataset.m) mk.metric = b.dataset.m; else mk.status = b.dataset.s;
-  renderMarketing(); $("#view-dashboard " + sel).focus();
-});
-addEventListener("resize", () => { if (state.view === "dashboard") renderMarketing(); });
-["pointerover", "focusin"].forEach((n) => $("#mkBody").addEventListener(n, mkTip));
-["pointerleave", "focusout"].forEach((n) => $("#mkBody").addEventListener(n, () => { const t = $("#mkChart .mk-tip"); if (t) t.hidden = true; }));
-
 /* ============ OVERVIEW ============ */
 async function loadStats() {
   const s = await getJSON("/api/stats");
@@ -1295,7 +1250,7 @@ async function refresh() {
     if (state.view === "chat") { await loadFlow(); await updateChatRuns(); }
     if (state.view === "runs") { renderFilters(); renderRuns(); await loadDetail(); }
     if (state.view === "overview") { await loadStats(); await loadBizOverview(); }
-    if (state.view === "dashboard" && !mk.data) await loadMarketing();
+    if (state.view === "dashboard") await loadAnalytics();
   } catch (e) { console.error(e); }
   finally { refreshing = false; clearTimeout(timer); timer = setTimeout(refresh, state.runs.some((r) => r.status === "RUNNING") ? 2000 : 6000); }
 }
@@ -1305,7 +1260,7 @@ async function loadBizOverview() {
     const d = await getJSON("/api/business/overview");
     const pending = (d.approvals || []).length;
     box.innerHTML = `<div class="section-h"><h3>Business summary</h3></div>
-      <p>Pending approvals: <b>${pending}</b>. Knowledge items: <b>${d.knowledge || 0}</b>. Role: <b>${esc(d.role || "founder")}</b>.</p>
+      <p>Pending approvals: <b>${pending}</b>. Knowledge items: <b>${d.knowledge || 0}</b>.</p>
       <p class="muted">${esc((d.analytics?.recommendations || [])[0] || "")}</p>`;
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
@@ -1338,15 +1293,18 @@ async function loadDepartment(view) {
       el.innerHTML = `<div class="card section"><p class="muted">Upload the reviewer PDF here. The file is stored and later answers use that text.</p><form id="kbForm" class="stack"><input name="title" placeholder="Title" required><input name="category" placeholder="Category" value="policy"><textarea name="body" rows="5" required></textarea><button class="btn btn-primary">Save knowledge</button></form>
         <form id="kbFile" class="stack" style="margin-top:12px"><input type="file" name="file" accept=".txt,.md,.csv,.pdf,.docx"><button class="btn btn-ghost">Upload document</button></form>
         <form id="memForm" class="stack" style="margin-top:12px"><input name="key" placeholder="Memory key, e.g. brand_tone" required><input name="value" placeholder="Value" required><button class="btn btn-ghost">Save memory</button></form></div>
-        <div class="card section">${rows.map((r) => `<p><b>${esc(r.title)}</b> <span class="muted">${esc(r.category)} · ${esc(r.source_kind)}</span><br>${esc(r.body.slice(0, 280))} <button class="btn btn-ghost btn-sm" data-kdel="${r.id}">Delete</button></p>`).join("") || `<div class="muted">No company knowledge stored yet.</div>`}</div>
+        <div class="card section">${rows.map((r) => `<p><b>${esc(r.title)}</b> <span class="muted">${esc(r.category)} · ${esc(r.source_kind)}</span><br>${esc(r.body.slice(0, 280))} <button class="btn btn-ghost btn-sm" data-kedit="${r.id}">Edit</button> <button class="btn btn-ghost btn-sm" data-kdel="${r.id}">Delete</button></p>`).join("") || `<div class="muted">No company knowledge stored yet.</div>`}</div>
         <div class="card section"><div class="section-h"><h3>Business memory</h3></div>${mem.map((m) => `<p><b>${esc(m.key)}</b>: ${esc(m.value)} <button class="btn btn-ghost btn-sm" data-mdel="${m.id}">Delete</button></p>`).join("") || `<div class="muted">No company memory stored.</div>`}</div>`;
       $("#kbForm").onsubmit = async (e) => { e.preventDefault(); const f = e.target; await postJSON("/api/knowledge", { title: f.title.value, category: f.category.value, body: f.body.value, source_kind: "company" }); loadDepartment("knowledge"); };
       $("#kbFile").onsubmit = async (e) => { e.preventDefault(); const fd = new FormData(); fd.append("file", e.target.file.files[0]); const r = await fetch("/api/knowledge/upload", { method: "POST", body: fd }); if (!r.ok) throw new Error((await r.json()).detail || "Upload failed"); loadDepartment("knowledge"); };
       $("#memForm").onsubmit = async (e) => { e.preventDefault(); await postJSON("/api/memory", { key: e.target.key.value, value: e.target.value.value, scope: "company" }); loadDepartment("knowledge"); };
-      el.onclick = async (e) => { if (e.target.dataset.kdel && confirm("Delete this knowledge item?")) { await getJSON("/api/knowledge/" + e.target.dataset.kdel + "?confirm=true", { method: "DELETE" }); loadDepartment("knowledge"); } if (e.target.dataset.mdel && confirm("Delete this memory?")) { await getJSON("/api/memory/" + e.target.dataset.mdel + "?confirm=true", { method: "DELETE" }); loadDepartment("knowledge"); } };
+      el.onclick = async (e) => { if (e.target.dataset.kedit) { const row = rows.find((r) => r.id === e.target.dataset.kedit); const body = prompt("Edit knowledge", row.body); if (body == null) return; await getJSON("/api/knowledge/" + row.id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: row.title, category: row.category, body, source_kind: row.source_kind || "company" }) }); loadDepartment("knowledge"); } if (e.target.dataset.kdel && confirm("Delete this knowledge item?")) { await getJSON("/api/knowledge/" + e.target.dataset.kdel + "?confirm=true", { method: "DELETE" }); loadDepartment("knowledge"); } if (e.target.dataset.mdel && confirm("Delete this memory?")) { await getJSON("/api/memory/" + e.target.dataset.mdel + "?confirm=true", { method: "DELETE" }); loadDepartment("knowledge"); } };
     } else if (view === "approvals") {
       const rows = await getJSON("/api/approvals");
-      el.innerHTML = `<div class="card section">${rows.map((a) => `<p><b>${esc(a.action)}</b> · ${esc(a.status)} · ${esc(a.target_id)} ${a.status === "pending" ? `<button class="btn btn-primary btn-sm" data-ok="${a.id}">Approve</button> <button class="btn btn-ghost btn-sm" data-no="${a.id}">Reject</button>` : ""}</p><pre>${esc((a.content_json || "").slice(0, 240))}</pre>`).join("") || `<div class="muted">No approvals yet.</div>`}</div>`;
+      const drafts = await getJSON("/api/email-drafts");
+      const emailCards = drafts.filter((d) => ["NEEDS_INFORMATION", "READY_FOR_REVIEW", "DRAFT", "FAILED", "APPROVED", "SENDING"].includes(d.workflow_status)).map(emailReviewCard).join("");
+      const other = rows.filter((a) => a.action !== "send_email");
+      el.innerHTML = `${emailCards || ""}<div class="card section">${other.map((a) => `<p><b>${esc(a.action)}</b> · ${esc(a.status)} · ${esc(a.target_id)} ${a.status === "pending" ? `<button class="btn btn-primary btn-sm" data-ok="${a.id}">Approve</button> <button class="btn btn-ghost btn-sm" data-no="${a.id}">Reject</button>` : ""}</p><pre>${esc((a.content_json || "").slice(0, 240))}</pre>`).join("") || (emailCards ? "" : `<div class="muted">No approvals yet.</div>`)}</div>`;
       el.onclick = async (e) => { const id = e.target.dataset.ok || e.target.dataset.no; if (!id) return; const who = prompt("Your name"); if (!who) return; await postJSON("/api/approvals/" + id, { confirm: !!e.target.dataset.ok, authorized_by: who, reason: "" }); loadDepartment("approvals"); };
     }
   } catch (err) { el.innerHTML = `<div class="card empty"><div class="big">This page didn't load</div>${esc(err.message)}</div>`; }

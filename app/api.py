@@ -244,16 +244,6 @@ def stats() -> dict:
     return store.stats()
 
 
-@app.get("/api/marketing")
-def marketing() -> dict:
-    """Campaign and communication figures from stored records only. No sample metrics."""
-    from .copilot import analytics
-    data = analytics.report(copilot_db, store)
-    data["sample_data"] = False
-    data["campaigns"] = copilot_db.query("SELECT * FROM campaigns ORDER BY updated_at DESC")
-    return data
-
-
 @app.get("/api/schemas")
 def schemas() -> dict:
     """The JSON Schemas of the contracts passed between agents."""
