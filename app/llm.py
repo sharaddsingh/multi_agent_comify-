@@ -14,7 +14,10 @@ To add another vendor, implement `LLMProvider.structured` in a new class.
 """
 from __future__ import annotations
 
+import queue
 import re
+import threading
+import time
 from dataclasses import dataclass
 from typing import Callable, Protocol, TypeVar
 
@@ -41,12 +44,84 @@ class LLMError(RuntimeError):
     pass
 
 
+class BadKeyError(LLMError):
+    """The key was refused, so trying other models is pointless."""
+
+
 class LLMProvider(Protocol):
     name: str
 
     def structured(
         self, *, model: str, system: str, prompt: str, schema: type[T], max_tokens: int = 4000, task: str = ""
     ) -> tuple[T, Usage]: ...
+
+
+# --------------------------------------------------------------------------- answers within a time budget
+_NO_ACCESS: dict[str, float] = {}  # model -> when we learned this key can't use it
+_NO_ACCESS_TTL_S = 3600
+
+
+def _no_access(exc: Exception) -> bool:
+    text = str(exc)
+    return "limit: 0" in text or " 404" in text or "no longer available" in text
+
+
+def fast_structured(llm: LLMProvider, models: list[str], *, system: str, prompt: str, schema: type[T], max_tokens: int,
+                    task: str, stagger_s: float = 5, budget_s: float = 25) -> tuple[T, Usage, list[dict]]:
+    """Ask the best model first; if it fails, or is still silent after `stagger_s`, also ask the next one.
+
+    The first valid answer wins, and after `budget_s` it gives up with LLMError, so a hanging model can never
+    leave the user waiting. Returns (answer, usage, attempts).
+    """
+    one = getattr(llm, "structured_once", llm.structured)
+    now = time.time()
+    order = [m for m in models if now - _NO_ACCESS.get(m, 0) > _NO_ACCESS_TTL_S] or list(models)
+    results: queue.Queue = queue.Queue()
+    attempts: list[dict] = []
+
+    def run(row: dict) -> None:
+        t0 = time.perf_counter()
+        try:
+            answer = one(model=row["model"], system=system, prompt=prompt, schema=schema, max_tokens=max_tokens, task=task)
+            results.put((row, answer, None, t0))
+        except Exception as exc:  # noqa: BLE001 - reported below
+            results.put((row, None, exc, t0))
+
+    def start() -> None:
+        row = {"model": order[len(attempts)], "status": "no answer in time", "ms": 0}
+        attempts.append(row)
+        threading.Thread(target=run, args=(row,), daemon=True).start()
+
+    deadline = time.perf_counter() + budget_s
+    start()
+    waiting = 1
+    last: Exception | None = None
+    while (left := deadline - time.perf_counter()) > 0:
+        more = len(attempts) < len(order)
+        try:
+            row, answer, exc, t0 = results.get(timeout=min(left, stagger_s) if more else left)
+        except queue.Empty:
+            if more:
+                start()
+                waiting += 1
+            continue
+        waiting -= 1
+        row["ms"] = int((time.perf_counter() - t0) * 1000)
+        if exc is None:
+            row["status"] = "ok"
+            return answer[0], answer[1], attempts
+        if isinstance(exc, BadKeyError):
+            raise exc
+        last = exc
+        row["status"] = "not available on this key" if _no_access(exc) else f"failed: {str(exc)[:120]}"
+        if _no_access(exc):
+            _NO_ACCESS[row["model"]] = time.time()
+        if more:
+            start()
+            waiting += 1
+        elif not waiting:
+            break
+    raise LLMError(f"No model answered {task or 'the request'} within {budget_s:.0f} s ({', '.join(a['model'] for a in attempts)}): {last}")
 
 
 # --------------------------------------------------------------------------- Anthropic
@@ -235,7 +310,7 @@ class GeminiLLM:
 
     # Per-task time budget (seconds) for one model attempt. An overloaded model tends to
     # hang rather than fail fast, so a short budget plus a fallback beats long retries.
-    TIMEOUTS = {"research": 45, "judge": 40, "write": 90, "chat": 30, "factcheck": 40, "search": 45}
+    TIMEOUTS = {"research": 45, "judge": 40, "write": 90, "chat": 30, "factcheck": 40, "search": 45, "lookup": 30}
 
     def __init__(self, api_key: str, fallback_models: list[str] | None = None, default_timeout_s: int = 60) -> None:
         try:
@@ -263,7 +338,20 @@ class GeminiLLM:
         return type(exc).__module__.split(".")[0] in ("httpx", "httpx2", "httpcore", "aiohttp")
 
     def structured(self, *, model, system, prompt, schema, max_tokens=4000, task=""):
-        return self._with_fallback(model, task, lambda m: self._call(m, system, prompt, schema, max_tokens, task))
+        """Try `model`, then the fallback models. A model that hangs is overtaken after 12 seconds."""
+        candidates = [model] + [m for m in self.fallback_models if m != model]
+        answer, usage, _ = fast_structured(self, candidates, system=system, prompt=prompt, schema=schema, max_tokens=max_tokens,
+                                           task=task, stagger_s=12, budget_s=self.TIMEOUTS.get(task, self.default_timeout_s) + 30)
+        return answer, usage
+
+    def structured_once(self, *, model, system, prompt, schema, max_tokens=4000, task=""):
+        """One attempt on exactly this model; `fast_structured` decides what to try next."""
+        try:
+            return self._call(model, system, prompt, schema, max_tokens, task)
+        except self._errors.APIError as exc:
+            if exc.code in (401, 403):
+                raise BadKeyError(f"Gemini API error {exc.code} (check GEMINI_API_KEY) on {model}: {exc.message}") from exc
+            raise LLMError(f"Gemini API error {exc.code} on {model}: {exc.message}") from exc
 
     def grounded(self, *, model, prompt, task="search"):
         """Plain-text answer grounded in live Google Search results. Returns (response, usage)."""

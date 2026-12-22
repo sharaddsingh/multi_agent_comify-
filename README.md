@@ -9,15 +9,16 @@ It's a learning project, and it also works: it runs on Google Gemini, sends from
 Gmail account, and you drive it from a chat-style web app.
 
 ```
-           ┌─ Layer 1 ───────────┐   ┌─ Layer 2 ─────┐   ┌─ Layer 3 ────────────────────────┐
-request →  research  →  writer    →   rule check      →   fact check  →  quality review   →  APPROVED
-           (find facts  (draft that   (code, no AI)       (each claim    (scores + a code    NEEDS_REVISION
-            + sources)   cites them)                       vs. source)    guard)              REJECTED
-                          ↑               │ fail              │ fail           │ needs revision
-                          └───────────────┴───────────────────┴────────────────┘
-                                 feedback to the writer, up to MAX_REVISIONS times
-                                                                     ↓ approved only
-                                                       a person approves → email is sent
+you → understanding agent ─┬→ research agent (web search, answers only with sources)
+      (any language, typos) ├→ email check agent (is this address right or wrong?)
+                            └→ message request → you confirm the card
+                                                      ↓
+         research → writer → ┌ rule check     (code, no AI)          ┐ at the    → APPROVED
+                      ↑      ├ fact check     (each claim vs source) ┤ same        NEEDS_REVISION
+                      │      └ quality review (scores + code guard)  ┘ time        REJECTED
+                      └── one list of fixes, up to MAX_REVISIONS times
+                                                      ↓ approved only
+                                        a person approves → email is sent
 ```
 
 **Contents:** [What it's for](#what-its-for) · [Quick start](#quick-start) ·
@@ -86,6 +87,8 @@ Copy `.env.example` to `.env` and fill in what you need. `.env` is git-ignored; 
 | `LLM_PROVIDER` | `mock` (offline), `gemini` or `anthropic` (Claude). |
 | `GEMINI_API_KEY` | Your key from Google AI Studio. |
 | `WRITER_MODEL` / `JUDGE_MODEL` | Optional. Defaults: writer `gemini-3.8-flash`, checker/judge `gemini-3.5-flash-lite`. |
+| `SUPER_MODEL` | Optional. Models for the understanding agent, best first (default: the strongest your key can use). |
+| `APP_ENV` | `development` shows the AI button with the agent calls. Default `production`. |
 | `GEMINI_FALLBACK_MODELS` | Models to try, in order, when one is overloaded or rate-limited. |
 | `SEARCH_PROVIDER` | Where research comes from (see below). |
 | `TAVILY_API_KEY` | Optional key from tavily.com for `SEARCH_PROVIDER=tavily`. Without it, keyless mode is used. |
@@ -133,7 +136,35 @@ Measured cost: about **$0.004–$0.014 per message** with the default Gemini mod
 
 ---
 
+## The understanding agent
+
+Every chat message goes to one agent first (`app/agents/understanding.py`). It works out what you mean and
+calls the next agents. If one message asks for several things, those agents run at the same time.
+
+- **Model:** the strongest one your key can use: `gemini-4-carbon`, `gemini-4-neon`, `gemini-helium`, then
+  `gemini-4-hydrogen`. Carbon and Neon need billing and are skipped on a free key. Set `SUPER_MODEL` to choose.
+- **Speed:** if a model is silent for 5 seconds, the next one is asked too and the first valid answer wins. After
+  25 seconds, fixed rules answer instead, so you always get a reply. The chat shows what it is waiting for.
+- **Broken language:** the model handles spelling, grammar and mixed languages. Code repairs addresses
+  ("suraj at the rate gmail dot com") and takes direct answers ("suraj") as the thing that was just asked.
+- **Short-term memory:** recent messages, the half-filled request and a short note stay in your browser
+  (localStorage), not on the server. They are used for 24 hours; **Clear** removes them.
+- **Context limit:** at most 50% of the model's context window (`CONTEXT_SHARE`). The oldest messages are left out first.
+- **Schema and grounding:** unknown fields and oversized input are refused. Each detail the model returns must quote your
+  words; code drops names, addresses, numbers and links you never typed.
+- **Injection guard:** attempts to change the agents' rules are stopped before any model sees them, in chat, in
+  `/api/runs` and in web pages. The patterns can't catch every wording, so the agents' powers are limited too: none of
+  them can approve or send a message.
+
+**See the agent calls (development only).** With `APP_ENV=development` in `.env`, an **AI** button appears in the corner
+of the chat. It shows what was understood, what was thrown away, and which agent called which, with model and time.
+With any other value, and always on a public host, the button is hidden and the server doesn't send this data.
+
+---
+
 ## How the checks work
+
+The three checks run at the same time, and the writer gets all their problems in one list.
 
 | Layer | Agent | Uses AI? | Checks |
 |---|---|---|---|
@@ -168,7 +199,7 @@ decisive checks are code.
 | Claim cites a real source that doesn't say it | The fact checker marks it "not supported" (`UNSUPPORTED_BY_SOURCE`). | `app/agents/factcheck.py` |
 | Fact slipped into the text without a source | The fact checker flags specific facts nothing backs (`UNLISTED_CLAIM`). | `app/agents/factcheck.py` |
 | Fake facts reach a real person | Messages built on sample research can't be sent. | `app/api.py` |
-| Reviewer approves a weak message | Approvals with any score below 3 are overridden; the reviewer only sees drafts that passed every check. | `app/agents/quality.py` |
+| Reviewer approves a weak message | Approvals with any score below 3 are overridden; the reviewer verdict only counts when the draft passed every other check. | `app/agents/quality.py` |
 | Endless or drifting rewrites | Every rewrite is re-checked from scratch, within a fixed budget. | `app/pipeline.py` |
 | Assistant invents what happened | Status and stats come from the stored trace, not from the model's memory. | `app/assistant.py` |
 | Anything else | A person reads the exact text and approves it; every step's input and output is stored. | `app/api.py`, `app/store.py` |
@@ -206,10 +237,17 @@ These are by design or need more than code, so check them yourself:
 .venv\Scripts\python -m pytest
 ```
 
-54 tests, all offline. They cover every rule, the fact checker's policy, rewrite and
+104 tests, all offline. They cover every rule, the fact checker's policy, rewrite and
 rejection paths (including simulated hallucinations caught by the right layer), the send
 gate, Gmail sending against a fake mail server, the chat assistant, the dashboard
 password, Gemini fallback, and Gemini and Tavily search parsing.
+
+**Check the understanding agent** on broken language, other languages and attacks, with your real model
+(scenarios in `tests/understanding_scenarios.json`; add your own):
+
+```powershell
+.venv\Scripts\python -m app.evals understanding
+```
 
 **Evaluate after every prompt, rule or model change:**
 
@@ -273,6 +311,9 @@ land in spam. Only email people who expect to hear from you, and offer a way to 
 | Path | Role |
 |---|---|
 | `app/models.py` | The JSON contracts between agents (Pydantic). `GET /api/schemas` shows them. |
+| `app/agents/understanding.py` | Reads every chat message: meaning, details, grounding checks, context limit. |
+| `app/agents/lookup.py` / `emailcheck.py` | Web research answers / email address check, called from chat. |
+| `app/nlp.py` | Hard-coded language helpers: address repair, typo tolerance, injection patterns. |
 | `app/agents/research.py` | Layer 1: query planning, search, fact extraction, writing. |
 | `app/agents/validator.py` | Layer 2: the rule check, pure Python. |
 | `app/agents/factcheck.py` | Layer 3: claim-versus-source fact check. |
@@ -282,7 +323,7 @@ land in spam. Only email people who expect to hear from you, and offer a way to 
 | `app/llm.py` | Model providers: mock, Gemini (with fallback and Google Search grounding), Claude. |
 | `app/search.py` | Research sources: mock, none, Tavily, Gemini search, old Google API. |
 | `app/channels.py` | Per-channel rules (length, subject, links). |
-| `app/assistant.py` | The chat assistant: understands requests, asks for missing details, answers from the trace. Never sends. |
+| `app/assistant.py` | The chat coordinator: calls the right agents in parallel, asks for missing details. Never sends. |
 | `app/mailer.py` | Gmail sending over SMTP, used only after approval. |
 | `app/store.py` | SQLite storage for runs and steps (tokens, cost, timing, full JSON). |
 | `app/api.py` | FastAPI: runs, stats, export, chat, send gate, optional password. |

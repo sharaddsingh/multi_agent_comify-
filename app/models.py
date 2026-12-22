@@ -7,11 +7,12 @@ the deterministic Layer 2 validator, which is the point of that layer.
 """
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 Channel = Literal["email", "chat"]
+ShortText = Annotated[str, StringConstraints(max_length=500)]
 
 
 # ---------- Input ----------
@@ -19,17 +20,17 @@ class Requirement(BaseModel):
     """What the user wants communicated, and to whom."""
 
     channel: Channel = "email"
-    recipient_name: str
-    recipient_email: Optional[str] = None
-    recipient_org: Optional[str] = None
-    recipient_role: Optional[str] = None
-    sender_name: str
-    sender_org: Optional[str] = None
-    purpose: str = Field(description="What the message should achieve.")
-    tone: str = "friendly, professional"
-    preferences: list[str] = Field(default_factory=list, description="Extra wishes, e.g. 'mention our webinar'.")
+    recipient_name: str = Field(max_length=120)
+    recipient_email: Optional[str] = Field(default=None, max_length=254)
+    recipient_org: Optional[str] = Field(default=None, max_length=160)
+    recipient_role: Optional[str] = Field(default=None, max_length=120)
+    sender_name: str = Field(max_length=120)
+    sender_org: Optional[str] = Field(default=None, max_length=160)
+    purpose: str = Field(max_length=2000, description="What the message should achieve.")
+    tone: str = Field(default="friendly, professional", max_length=200)
+    preferences: list[ShortText] = Field(default_factory=list, max_length=20, description="Extra wishes, e.g. 'mention our webinar'.")
     max_words: Optional[int] = None
-    research_topics: list[str] = Field(default_factory=list, description="Optional extra search queries.")
+    research_topics: list[ShortText] = Field(default_factory=list, max_length=4, description="Optional extra search queries.")
 
 
 # ---------- Layer 1: research ----------

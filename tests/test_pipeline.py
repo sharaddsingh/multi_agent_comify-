@@ -117,7 +117,9 @@ def test_examples_are_approved(example):
     req = Requirement.model_validate_json(open(example, encoding="utf-8").read())
     run = p.store.get_run(p.run(req))
     assert run["status"] == "APPROVED", run["reason"]
-    assert [s["agent"] for s in run["steps"]] == ["research", "writer", "schema_validator", "fact_checker", "quality_judge"]
+    agents = [s["agent"] for s in run["steps"]]
+    assert agents[:2] == ["research", "writer"]
+    assert sorted(agents[2:]) == ["fact_checker", "quality_judge", "schema_validator"]  # parallel: any order
     assert run["factcheck"]["status"] == "PASS"
 
 
@@ -179,7 +181,8 @@ def test_persistent_unsupported_claims_are_rejected():
     p = make_pipeline(llm, max_revisions=1)
     run = p.store.get_run(p.run(Requirement.model_validate_json(open("examples/email_outreach.json").read())))
     assert run["status"] == "REJECTED" and run["attempts"] == 2 and "fact check" in run["reason"]
-    assert not any(s["agent"] == "quality_judge" for s in run["steps"])  # the judge never sees unchecked facts
+    # the judge runs at the same time and likes the draft, but its approval can't rescue unchecked facts
+    assert any(s["agent"] == "quality_judge" and s["status"] == "ok" for s in run["steps"])
 
 
 def test_fact_check_policy():
@@ -212,7 +215,7 @@ def test_agent_crash_marks_run_error():
     llm.overrides["judge"] = lambda prompt, schema: (_ for _ in ()).throw(RuntimeError("judge down"))
     p = make_pipeline(llm)
     run = p.store.get_run(p.run(Requirement.model_validate_json(open("examples/chat_support.json").read())))
-    assert run["status"] == "ERROR" and run["steps"][-1]["status"] == "error"
+    assert run["status"] == "ERROR" and any(s["agent"] == "quality_judge" and s["status"] == "error" for s in run["steps"])
 
 
 # ----------------------------------------------------------------- API + send authorisation

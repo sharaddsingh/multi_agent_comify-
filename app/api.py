@@ -25,6 +25,7 @@ from .graph import LANGGRAPH_AVAILABLE, LANGGRAPH_IMPORT_ERROR
 from .llm import make_llm
 from .mailer import SendError, build_message, email_enabled, send_email
 from .models import AuthorizeSend, DraftMessage, QualityDecision, Requirement, ValidationReport
+from .nlp import injection_flags
 from .pipeline import Pipeline
 from .search import make_search
 from .store import Store, now_iso
@@ -33,7 +34,10 @@ settings = get_settings()
 store = Store(settings.db_path)
 _llm = make_llm(settings)
 pipeline = Pipeline(settings, _llm, make_search(settings, _llm), store)
-assistant = Assistant(pipeline.llm, settings.judge_model, store, use_llm=settings.llm_provider != "mock")
+_live = settings.llm_provider != "mock"
+assistant = Assistant(pipeline.llm, settings.super_models, store, use_llm=_live, search=pipeline.search,
+                      lookup_models=list(dict.fromkeys([settings.writer_model, *(settings.gemini_fallback_models if settings.llm_provider == "gemini" else [])])),
+                      window=settings.context_window, use_dns=_live)
 STATIC = Path(__file__).parent / "static"
 
 app = FastAPI(title="Multi-Agent Communication Pipeline", version="0.1.0")
@@ -67,6 +71,11 @@ def _public_demo() -> bool:
 
 def _email_on() -> bool:
     return email_enabled(settings) and not _public_demo()
+
+
+def _dev_mode() -> bool:
+    """APP_ENV=development shows how agents called each other. Never on a public host, whatever the setting."""
+    return settings.app_env in ("development", "dev") and not _public_host()
 
 
 class _HourlyLimit:
@@ -125,6 +134,7 @@ def config() -> dict:
         "orchestrator": pipeline.engine,
         "email_sending": _email_on(),
         "public_demo": _public_demo(),
+        "dev_mode": _dev_mode(),
         "data_id": store.data_id,
         "langgraph_note": "" if LANGGRAPH_AVAILABLE else f"LangGraph unavailable, using built-in runner ({LANGGRAPH_IMPORT_ERROR})",
     }
@@ -133,6 +143,9 @@ def config() -> dict:
 @app.post("/api/runs", status_code=202)
 def create_run(req: Requirement, background: BackgroundTasks, wait: bool = False) -> dict:
     """Start a run. By default it runs in the background; pass ?wait=true to block until it finishes."""
+    if flags := injection_flags("\n".join([req.recipient_name, req.recipient_org or "", req.recipient_role or "", req.sender_name,
+                                          req.sender_org or "", req.purpose, req.tone, *req.preferences, *req.research_topics])):
+        raise HTTPException(400, f"This request contains instructions aimed at the AI agents ({', '.join(flags)}). Please reword it.")
     RUN_LIMIT.check("runs")
     run_id = pipeline.start(req)
     if wait:
@@ -144,13 +157,16 @@ def create_run(req: Requirement, background: BackgroundTasks, wait: bool = False
 
 @app.post("/api/chat")
 def chat(req: ChatRequest) -> ChatResponse:
-    """Plain-language control: ask about runs and stats, or ask for a new message.
+    """Plain-language control: ask for a message, web research, an address check, or about runs and stats.
 
     For a new message it returns the understood request (`confirm`); the user checks it and the
     browser starts it with POST /api/runs. Chat never starts a run by itself and never authorises sending.
     """
     CHAT_LIMIT.check("chat messages")
-    return assistant.handle(req)
+    out = assistant.handle(req)
+    if not _dev_mode():
+        out.trace = None
+    return out
 
 
 @app.get("/api/runs")

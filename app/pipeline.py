@@ -1,8 +1,8 @@
 """The multi-agent workflow.
 
-    research -> write -> schema_validator --PASS--> fact_checker --PASS--> quality_judge --APPROVED--> finalize
-                  ^             |FAIL                   |FAIL                  |NEEDS_REVISION
-                  +-------------+-----------------------+----------------------+   (up to MAX_REVISIONS times)
+    research -> write -> verify --all three pass--> finalize
+                  ^        |  schema_validator + fact_checker + quality_judge, at the same time
+                  +--------+  any problem: one combined list of fixes (up to MAX_REVISIONS times)
 
 Every node is wrapped by `_traced`, which times it, records tokens and cost,
 and writes a step row to the store, so the dashboard can replay exactly how a
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional, TypedDict
 
 from .agents import factcheck, quality, research, validator
@@ -36,6 +37,7 @@ class PipelineState(TypedDict, total=False):
     attempt: int
     final_status: str
     final_reason: str
+    started: float  # perf_counter at the start, for the real elapsed time
 
 
 NodeResult = tuple[dict, Optional[Usage], str, str, Any]  # (state update, usage, status, summary, output)
@@ -48,16 +50,12 @@ class Pipeline:
         builder = GraphBuilder(PipelineState, prefer_langgraph=prefer_langgraph)
         builder.add_node("research", self._traced("research", self._research))
         builder.add_node("write", self._traced("writer", self._write))
-        builder.add_node("validate", self._traced("schema_validator", self._validate))
-        builder.add_node("factcheck", self._traced("fact_checker", self._factcheck))
-        builder.add_node("judge", self._traced("quality_judge", self._judge))
+        builder.add_node("verify", self._verify)
         builder.add_node("finalize", self._finalize)
         builder.set_entry("research")
         builder.add_edge("research", "write")
-        builder.add_edge("write", "validate")
-        builder.add_conditional_edges("validate", self._after_validate, {"factcheck": "factcheck", "write": "write", "finalize": "finalize"})
-        builder.add_conditional_edges("factcheck", self._after_factcheck, {"judge": "judge", "write": "write", "finalize": "finalize"})
-        builder.add_conditional_edges("judge", self._after_judge, {"write": "write", "finalize": "finalize"})
+        builder.add_edge("write", "verify")
+        builder.add_conditional_edges("verify", self._after_verify, {"write": "write", "finalize": "finalize"})
         builder.add_edge("finalize", END)
         self.engine = builder.engine
         self.graph = builder.compile()
@@ -67,10 +65,12 @@ class Pipeline:
         return self.store.create_run(req.channel, req.recipient_name, req.model_dump_json())
 
     def execute(self, run_id: str, req: Requirement) -> dict:
+        started = time.perf_counter()
         try:
-            return self.graph.invoke({"run_id": run_id, "requirement": req, "attempt": 0, "feedback": []})
+            return self.graph.invoke({"run_id": run_id, "requirement": req, "attempt": 0, "feedback": [], "started": started})
         except Exception as exc:  # any agent crash ends the run as ERROR, with the reason recorded
-            self.store.update_run(run_id, status="ERROR", reason=f"{type(exc).__name__}: {exc}")
+            self.store.update_run(run_id, status="ERROR", reason=f"{type(exc).__name__}: {exc}",
+                                  total_ms=int((time.perf_counter() - started) * 1000))
             return {"run_id": run_id, "final_status": "ERROR", "final_reason": str(exc)}
 
     def run(self, req: Requirement) -> str:
@@ -121,6 +121,21 @@ class Pipeline:
         label = "revision" if attempt > 1 else "first draft"
         return {"draft": draft, "attempt": attempt}, usage, "ok", f"Attempt {attempt} ({label})", draft.model_dump()
 
+    def _verify(self, st: PipelineState) -> dict:
+        """The three checks run in parallel, so a draft waits for the slowest check, not for all of them in turn.
+
+        The rule check is plain code (milliseconds); the judge only waits for its warnings.
+        """
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            rules = pool.submit(self._traced("schema_validator", self._validate), st)
+            facts = pool.submit(self._traced("fact_checker", self._factcheck), st)
+            judge = pool.submit(lambda: self._traced("quality_judge", self._judge)({**st, **rules.result()}))
+        results = [f.result() for f in (rules, facts, judge)]
+        update = {k: v for r in results for k, v in r.items() if k != "feedback"}
+        # The writer gets every problem at once and can fix them in one rewrite.
+        update["feedback"] = [line for r in results for line in r.get("feedback", [])]
+        return update
+
     def _validate(self, st: PipelineState) -> NodeResult:
         report = validator.validate(st["requirement"], st["research"], st["draft"])
         self.store.update_run(st["run_id"], validation_json=report.model_dump())
@@ -167,24 +182,17 @@ class Pipeline:
             reason = f"Revision limit reached ({st['attempt']} attempts); needs human review. {decision.explanation}"
         else:
             status, reason = decision.decision, decision.explanation
-        self.store.update_run(st["run_id"], status=status, reason=reason)
+        self.store.update_run(st["run_id"], status=status, reason=reason,
+                              total_ms=int((time.perf_counter() - st["started"]) * 1000))
         return {"final_status": status, "final_reason": reason}
 
     # ------------------------------------------------------------------ routing
     def _can_retry(self, st: PipelineState) -> bool:
         return st.get("attempt", 0) <= self.s.max_revisions
 
-    def _after_validate(self, st: PipelineState) -> str:
-        if st["validation"].status == "PASS":
-            return "factcheck"
+    def _after_verify(self, st: PipelineState) -> str:
+        checks_ok = st["validation"].status == "PASS" and st["facts"].status == "PASS"
+        # The quality verdict only counts for a draft that passed both checks.
+        if checks_ok and st["quality"].decision != "NEEDS_REVISION":
+            return "finalize"
         return "write" if self._can_retry(st) else "finalize"
-
-    def _after_factcheck(self, st: PipelineState) -> str:
-        if st["facts"].status == "PASS":
-            return "judge"
-        return "write" if self._can_retry(st) else "finalize"
-
-    def _after_judge(self, st: PipelineState) -> str:
-        if st["quality"].decision == "NEEDS_REVISION" and self._can_retry(st):
-            return "write"
-        return "finalize"

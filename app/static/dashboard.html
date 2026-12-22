@@ -134,6 +134,21 @@
   .msg.user .bubble .time { color: color-mix(in srgb, var(--accent-ink) 70%, transparent); }
   .typing { display: inline-flex; gap: 4px; padding: 4px 0; } .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: pulse 1s infinite; }
   .typing span:nth-child(2) { animation-delay: .15s; } .typing span:nth-child(3) { animation-delay: .3s; }
+  .thinking { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); } .thinking .secs { font-variant-numeric: tabular-nums; }
+  .srcs { margin-top: 8px; display: grid; gap: 3px; font-size: 12.5px; } .srcs a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .composer-wrap { position: relative; }
+  .ai-btn { position: absolute; right: 16px; bottom: 8px; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent); font-size: 12.5px; font-weight: 700; cursor: pointer; }
+  .ai-btn:hover, .ai-btn[aria-expanded="true"] { background: var(--accent); color: var(--accent-ink); }
+  .ai-btn[hidden], .ai-panel[hidden] { display: none; }
+  @media (max-width: 640px) { .ai-btn { position: static; margin: 8px auto 0; } }
+  .ai-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100vw); z-index: 40; background: var(--panel); border-left: 1px solid var(--line); box-shadow: 0 0 40px rgb(0 0 0 / .18); display: flex; flex-direction: column; }
+  .ai-panel header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); } .ai-panel header div { flex: 1; } .ai-panel header p { margin: 0; font-size: 12px; color: var(--muted); }
+  .ai-panel .body { overflow: auto; padding: 14px 16px; }
+  .turn { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-bottom: 16px; } .turn > .said { padding: 10px 12px; background: var(--sunken); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+  .turn .sec { padding: 10px 12px; border-top: 1px solid var(--line); font-size: 12.5px; display: grid; gap: 6px; } .turn .sec > b { font-size: 11.5px; color: var(--muted); }
+  .turn .kv { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 2px 10px; } .turn .kv span:nth-child(odd) { color: var(--muted); } .turn .kv span { overflow-wrap: anywhere; }
+  .call { display: grid; gap: 1px; padding-left: 10px; border-left: 3px solid var(--ok); overflow-wrap: anywhere; } .call.bad { border-color: var(--fail); } .call .d { color: var(--muted); }
+  .call .par { font-size: 11px; padding: 0 6px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); }
   .mini-run { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--sunken); display: grid; gap: 8px; }
   .mini-run .top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .mini-run .top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -411,7 +426,13 @@
             <button class="btn btn-primary" id="chatSend" aria-label="Send"><svg width="16" height="16"><use href="#i-send"/></svg></button>
           </form>
           <div class="hint-line">Enter to send · Shift+Enter for a new line · Nothing is sent without your approval</div>
-        </div></div>
+        </div>
+          <button class="ai-btn" id="aiBtn" hidden aria-expanded="false" aria-controls="aiPanel" title="Development only: see what the AI understood and which agent called which"><svg width="14" height="14"><use href="#i-bot"/></svg>AI</button>
+        </div>
+        <aside class="ai-panel" id="aiPanel" hidden aria-label="Agent calls">
+          <header><div><b>Agent calls</b><p>What was understood, and which agent called which. Development only.</p></div><button class="btn btn-ghost btn-sm" id="aiClose" aria-label="Close"><svg width="13" height="13"><use href="#i-x"/></svg></button></header>
+          <div class="body" id="aiBody"></div>
+        </aside>
       </div>
       <aside class="flow-panel">
         <div class="fp-head"><h2>Live flow</h2><a class="btn btn-ghost btn-sm" id="fpOpen" href="#/runs">Details <svg width="12" height="12"><use href="#i-ext"/></svg></a></div>
@@ -459,13 +480,13 @@
       <div class="view-body settings">
         <div class="card section"><div class="section-h"><h3>How the pipeline works</h3></div>
           <div class="layers">
-            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-chat"/></svg></span><div><b>You ask</b>Write one line in the assistant, or pick a template. It fills in the details, asks for anything missing and shows you what it understood before anything runs.</div></div>
+            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-chat"/></svg></span><div><b>You ask</b>Write one line in the assistant, or pick a template. The understanding agent works out what you mean, in any language and with typing mistakes, asks for anything missing and shows you what it understood before anything runs. It can also research a topic or check an email address.</div></div>
             <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-search"/></svg></span><div><b>1 · Research</b>Looks up the recipient and keeps only facts it can point to a source for.</div></div>
             <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-pen"/></svg></span><div><b>2 · Writer</b>Drafts a personal message that fits the channel (email or chat).</div></div>
             <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-shield"/></svg></span><div><b>3 · Rule check</b>Fixed checks: right names, valid email, sensible length, no placeholders, no made-up facts, links or numbers.</div></div>
             <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-search"/></svg></span><div><b>4 · Fact check</b>Compares every claim with the source it cites, and flags anything said about the recipient without a source.</div></div>
             <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-gavel"/></svg></span><div><b>5 · Quality review</b>Scores relevance, personal touch, clarity and fit, then approves it, asks for a rewrite, or rejects it.</div></div>
-            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-redo"/></svg></span><div><b>Rewrites</b>If a check fails, the writer gets the feedback and tries again, a limited number of times.</div></div>
+            <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-redo"/></svg></span><div><b>Rewrites</b>Checks 3, 4 and 5 run at the same time. If one fails, the writer gets the feedback and tries again, a limited number of times.</div></div>
             <div class="layer-card"><span class="ic"><svg width="17" height="17"><use href="#i-send"/></svg></span><div><b>You approve</b>Nothing is sent until you read the approved message and confirm. With email sending set up, it then goes out from your Gmail account; otherwise it is saved to a local outbox.</div></div>
           </div>
         </div>
@@ -572,21 +593,30 @@ async function loadConfig() {
   const c = state.cfg = await getJSON("/api/config");
   if (localStorage.getItem("data_id") !== c.data_id) {
     // a fresh database: old chat messages would point at runs that no longer exist
-    ["chat.msgs", "chat.draft", "chat.announced", "profile"].forEach((k) => localStorage.removeItem(k));
+    ["chat.msgs", "chat.draft", "chat.announced", "chat.memory", "profile"].forEach((k) => localStorage.removeItem(k));
     localStorage.setItem("data_id", c.data_id);
-    chat.msgs = []; chat.draft = {}; chat.announced = new Set();
+    chat.msgs = []; chat.draft = {}; chat.memory = { note: "", ts: 0 }; chat.announced = new Set();
     for (const k of Object.keys(profile)) delete profile[k];
     renderChat();
   }
   const demo = c.llm_provider === "mock";
+  $("#aiBtn").hidden = !c.dev_mode;
+  if (!c.dev_mode) $("#aiPanel").hidden = true;
   $("#mailState").textContent = c.email_sending ? "On" : "Off";
   $("#sys").innerHTML = `<div class="row"><span><span class="dot"></span><b>All agents ready</b></span><span></span></div><div class="muted">${demo ? "Demo mode: sample answers, no AI calls" : "Connected to the AI service"}</div><div class="muted">${c.search_status === "unavailable" ? (c.search_provider === "tavily" ? "Research: off (Tavily search unavailable)" : "Research: off (Google search needs Gemini billing)") : { tavily: c.search_status === "ok" ? "Research: live web search" : "Research: web search (Tavily)", gemini: c.search_status === "ok" ? "Research: live Google search" : "Research: Google search", google: "Research: live Google search", mock: "Research: sample data only (can't be sent)", none: "Research: off" }[c.search_provider] || ""}</div><div class="muted">${c.public_demo ? "Public demo: email sending is off" : c.email_sending ? "Email sending is on" : "Email sending is off (outbox only)"}</div>`;
 }
 
 /* ============ ASSISTANT ============ */
-const chat = { msgs: JSON.parse(localStorage.getItem("chat.msgs") || "[]"), draft: JSON.parse(localStorage.getItem("chat.draft") || "{}"), busy: false, announced: new Set(JSON.parse(localStorage.getItem("chat.announced") || "[]")), showTpl: false };
+const chat = { msgs: JSON.parse(localStorage.getItem("chat.msgs") || "[]"), draft: JSON.parse(localStorage.getItem("chat.draft") || "{}"), busy: false, announced: new Set(JSON.parse(localStorage.getItem("chat.announced") || "[]")), memory: JSON.parse(localStorage.getItem("chat.memory") || '{"note":"","ts":0}'), showTpl: false };
+/* Short-term memory: the last messages, the half-filled request and a short note, kept only in this browser.
+   After a day without a message the agent starts fresh; the messages stay visible. */
+const MEMORY_TTL = 24 * 3600 * 1000, MEMORY_TURNS = 14;
+function recall() {
+  if (chat.memory.ts && Date.now() - chat.memory.ts > MEMORY_TTL) { chat.memory = { note: "", ts: 0, from: Date.now() }; chat.draft = {}; }
+  return chat.msgs.filter((m) => m.text && m.ts >= (chat.memory.from || 0)).slice(-MEMORY_TURNS).map((m) => ({ role: m.role === "user" ? "user" : "assistant", text: m.text.slice(0, 1500) }));
+}
 const profile = JSON.parse(localStorage.getItem("profile") || "{}");
-const saveChat = () => { localStorage.setItem("chat.msgs", JSON.stringify(chat.msgs.slice(-80))); localStorage.setItem("chat.draft", JSON.stringify(chat.draft)); localStorage.setItem("chat.announced", JSON.stringify([...chat.announced].slice(-200))); };
+const saveChat = () => { localStorage.setItem("chat.msgs", JSON.stringify(chat.msgs.slice(-80).map((m, i, all) => m.trace && i < all.length - 20 ? { ...m, trace: undefined } : m))); localStorage.setItem("chat.memory", JSON.stringify(chat.memory)); localStorage.setItem("chat.draft", JSON.stringify(chat.draft)); localStorage.setItem("chat.announced", JSON.stringify([...chat.announced].slice(-200))); };
 function md(text) {
   const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|\W)_(.+?)_(?=\W|$)/g, "$1<i>$2</i>")
     .replace(/`([0-9a-f]{12})`/g, '<code class="runlink" data-run="$1" title="Open run">open</code>').replace(/`(.+?)`/g, "<code>$1</code>");
@@ -654,8 +684,9 @@ function renderChat() {
   } else {
     box.innerHTML = chat.msgs.map((m) => `<div class="msg ${m.role === "user" ? "user" : "bot"}">
       <div class="who">${m.role === "user" ? esc(initials(profile.sender_name || "You")) : icon("bot", 17)}</div>
-      <div class="bubble">${m.role === "user" ? esc(m.text) : md(m.text)}${m.confirm ? confirmCard(m) : ""}${m.run_id ? `<div class="mini-run" data-run-card="${esc(m.run_id)}">${miniRun(state.runCache[m.run_id])}</div>` : ""}${m.result ? resultCard(m) : ""}<span class="time">${clock(m.ts)}</span></div></div>`).join("")
-      + (chat.busy ? `<div class="msg bot"><div class="who">${icon("bot", 17)}</div><div class="bubble"><span class="typing"><span></span><span></span><span></span></span></div></div>` : "");
+      <div class="bubble">${m.role === "user" ? esc(m.text) : md(m.text)}${(m.sources || []).length ? `<div class="srcs">${m.sources.map((x) => `<a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.id)} · ${esc(x.title || x.url)}</a>`).join("")}</div>` : ""}${m.confirm ? confirmCard(m) : ""}${m.run_id ? `<div class="mini-run" data-run-card="${esc(m.run_id)}">${miniRun(state.runCache[m.run_id])}</div>` : ""}${m.result ? resultCard(m) : ""}<span class="time">${clock(m.ts)}</span></div></div>`).join("")
+      + (chat.busy ? `<div class="msg bot"><div class="who">${icon("bot", 17)}</div><div class="bubble"><div class="thinking"><span class="typing"><span></span><span></span><span></span></span><span id="thinking" role="status"><span>${thinkingText()[0]}</span> <span class="secs" aria-hidden="true">${thinkingText()[1]}</span></span></div></div></div>` : "");
+  renderAi();
   }
   const last = [...chat.msgs].reverse().find((m) => m.role === "bot");
   const sugs = chat.msgs.length ? (last?.suggestions?.length ? last.suggestions : ["What happened in the last run?", "Show stats"]) : [];
@@ -691,30 +722,67 @@ async function startFromCard(ts, btn) {
 async function sendChat(text) {
   text = String(text || "").trim(); if (!text || chat.busy) return;
   if (/\[[^\]]+\]/.test(text)) { toast("Fill in the parts in [brackets] first", true); const ta = $("#chatInput"); const i = ta.value.indexOf("["); if (i >= 0) { ta.focus(); ta.setSelectionRange(i, ta.value.indexOf("]", i) + 1); } return; }
-  const history = chat.msgs.slice(-8).map((m) => ({ role: m.role === "user" ? "user" : "assistant", text: m.text.slice(0, 1500) }));
-  const draft = { ...chat.draft };
-  if (!draft.sender_name && profile.sender_name && Object.keys(draft).length) { draft.sender_name = profile.sender_name; if (profile.sender_org) draft.sender_org = profile.sender_org; }
-  chat.msgs.push({ role: "user", text, ts: Date.now() }); chat.busy = true; chat.showTpl = false; renderChat();
+  const history = recall(), draft = { ...chat.draft };
+  chat.msgs.push({ role: "user", text, ts: Date.now() }); chat.busy = Date.now(); chat.showTpl = false; renderChat();
   $("#chatInput").value = ""; autosize();
   try {
-    let r = await postJSON("/api/chat", { message: text, history, draft });
-    // remember who you are: if the only gap is your name, fill it from last time
-    if (r.intent === "create_message" && !r.confirm && profile.sender_name && r.draft && !r.draft.sender_name) {
-      r = await postJSON("/api/chat", { message: text, history, draft: { ...r.draft, sender_name: profile.sender_name, ...(profile.sender_org && !r.draft.sender_org ? { sender_org: profile.sender_org } : {}) } });
-    }
+    const r = await getJSON("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(90000),
+      body: JSON.stringify({ message: text, history, draft, memory: chat.memory.note, profile: { sender_name: profile.sender_name || null, sender_org: profile.sender_org || null } }) });
+    chat.memory = { ...chat.memory, note: r.memory || "", ts: Date.now() };
     chat.draft = r.draft || {};
     if (r.confirm) chat.msgs.forEach((m) => { if (m.confirm && !m.started) m.superseded = true; });
     if (r.intent === "cancel") chat.msgs.forEach((m) => { if (m.confirm && !m.started) m.superseded = true; });
-    chat.msgs.push({ role: "bot", text: r.reply, run_id: r.intent === "create_message" ? null : r.run_id, confirm: r.confirm || null, suggestions: r.suggestions, ts: Date.now() });
+    chat.msgs.push({ role: "bot", text: r.reply, run_id: r.intent === "create_message" ? null : r.run_id, confirm: r.confirm || null, suggestions: r.suggestions, sources: r.sources, trace: r.trace || undefined, ts: Date.now() });
     if (r.run_id && r.intent !== "create_message") { state.flowRun = r.run_id; state.flowSig = ""; chat.announced.add(r.run_id); }
-  } catch (e) { chat.msgs.push({ role: "bot", text: "Sorry, that didn't work: " + e.message, ts: Date.now() }); }
+  } catch (e) { chat.msgs.push({ role: "bot", text: e.name === "TimeoutError" ? "That took too long, so I stopped waiting. Please send it again." : "Sorry, that didn't work: " + e.message, ts: Date.now() }); }
   finally { chat.busy = false; saveChat(); renderChat(); refresh(); }
 }
 function autosize() { const t = $("#chatInput"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 180) + "px"; }
 $("#chatInput").addEventListener("input", autosize);
 $("#chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(e.target.value); } });
 $("#composer").onsubmit = (e) => { e.preventDefault(); sendChat($("#chatInput").value); };
-$("#clearChat").onclick = () => { if (!chat.msgs.length || confirm("Clear this conversation? Your runs are kept.")) { chat.msgs = []; chat.draft = {}; saveChat(); renderChat(); } };
+$("#clearChat").onclick = () => { if (!chat.msgs.length || confirm("Clear this conversation? Your runs are kept.")) { chat.msgs = []; chat.draft = {}; chat.memory = { note: "", ts: 0 }; saveChat(); renderChat(); } };
+
+/* ---------- waiting: say what is going on, and for how long ---------- */
+function thinkingText() {
+  const s = Math.floor((Date.now() - chat.busy) / 1000);
+  const what = s < 3 ? "Understanding your message…" : s < 9 ? "Thinking…" : s < 20 ? "Still working on it. The AI service is a bit slow right now." : "This is taking longer than usual. No need to send it again.";
+  return [what, s >= 3 ? s + " s" : ""];
+}
+setInterval(() => { const el = $("#thinking"); if (!el || !chat.busy) return; const [what, secs] = thinkingText(); if (el.children[0].textContent !== what) el.children[0].textContent = what; el.children[1].textContent = secs; }, 500);
+
+/* ---------- development only: what was understood, and which agent called which ---------- */
+function callRow(c) {
+  const bad = !["ok", "fixed"].includes(c.status);
+  return `<div class="call ${bad ? "bad" : ""}"><div><b>${esc(c.from)} → ${esc(c.to)}</b> ${c.parallel ? '<span class="par">parallel</span>' : ""}</div><div>${esc(c.what)}${c.status === "ok" ? "" : ` · <b>${esc(c.status)}</b>`}</div>
+    <div class="d">${fmtMs(c.ms)}${c.model ? " · " + esc(c.model) : ""}${c.input_tokens ? ` · ${c.input_tokens} in / ${c.output_tokens} out` : ""}</div>${c.detail ? `<div class="d">${esc(c.detail)}</div>` : ""}</div>`;
+}
+const RUN_CALLER = { research: "Pipeline", writer: "Research", schema_validator: "Writer", fact_checker: "Writer", quality_judge: "Writer" };
+function runCalls(r) {
+  return (r.steps || []).map((s) => callRow({ from: s.agent === "writer" && s.attempt > 1 ? "Checks (feedback)" : RUN_CALLER[s.agent] || "Pipeline", to: AGENT_NAME[s.agent] || s.agent, what: friendly(s), status: s.status, ms: s.duration_ms,
+    model: s.model, input_tokens: s.input_tokens, output_tokens: s.output_tokens, parallel: ["schema_validator", "fact_checker", "quality_judge"].includes(s.agent) })).join("");
+}
+function renderAi() {
+  if ($("#aiPanel").hidden) return;
+  const turns = [];
+  chat.msgs.forEach((m, i) => { if (m.trace) turns.push({ m, said: [...chat.msgs.slice(0, i)].reverse().find((x) => x.role === "user")?.text || "" }); });
+  const kv = (o) => `<div class="kv">${Object.entries(o).filter(([, v]) => v !== "" && v != null && !(Array.isArray(v) && !v.length)).map(([k, v]) => `<span>${esc(k)}</span><span>${esc(Array.isArray(v) ? v.join(", ") : v)}</span>`).join("")}</div>`;
+  const html = turns.slice(-12).reverse().map(({ m, said }) => {
+    const t = m.trace, u = t.understanding || {}, run = m.started && state.runCache[m.started];
+    return `<div class="turn"><div class="said">${esc(said)}</div>
+      ${u.intent ? `<div class="sec"><b>What was understood</b>${kv({ Meaning: u.summary, Intent: [u.intent, ...(u.also || [])], Language: u.language, "Was waiting for": u.waiting_for, Memory: u.memory_note, Context: `${u.context_percent}% of the window (limit 50%), ${u.turns_used} earlier messages` })}</div>` : ""}
+      ${Object.keys(u.details || {}).length ? `<div class="sec"><b>Details taken from the message</b>${kv(u.details)}</div>` : ""}
+      ${(u.rejected || []).length ? `<div class="sec"><b>Thrown away by the checks</b>${kv(Object.fromEntries(u.rejected.map((x, i) => [`${i + 1}. ${x.field}`, `${x.value}: ${x.why}`])))}</div>` : ""}
+      <div class="sec"><b>Agent calls · ${fmtMs(t.total_ms)}</b>${t.calls.map(callRow).join("")}</div>
+      ${run ? `<div class="sec"><b>Writing pipeline · ${fmtMs(elapsedOf(run))}</b>${runCalls(run)}</div>` : ""}</div>`;
+  }).join("") || `<div class="empty"><div class="big">No calls yet</div>Send a message to see how the agents handled it.</div>`;
+  if (html !== renderAi.last) { renderAi.last = html; $("#aiBody").innerHTML = html; }
+}
+function toggleAi(open) { $("#aiPanel").hidden = !open; $("#aiBtn").setAttribute("aria-expanded", open); renderAi.last = ""; renderAi(); if (open) $("#aiClose").focus(); else $("#aiBtn").focus(); }
+$("#aiBtn").onclick = () => toggleAi($("#aiPanel").hidden);
+$("#aiClose").onclick = () => toggleAi(false);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#aiPanel").hidden) toggleAi(false); });
+setInterval(renderAi, 1500);
 
 // keep run cards live; when a run started from chat finishes, show what was checked and what will be sent
 async function updateChatRuns() {
@@ -739,15 +807,17 @@ async function updateChatRuns() {
 }
 
 /* ---------- live flow panel ---------- */
+const CHECKS = ["schema_validator", "fact_checker", "quality_judge"]; // these three run at the same time
 function nodeStates(r) {
   const last = {}, count = {};
   for (const s of r.steps || []) { last[s.agent] = s; count[s.agent] = (count[s.agent] || 0) + 1; }
-  let running = null;
+  let running = [];
   if (r.status === "RUNNING") {
-    const tail = (r.steps || [])[r.steps.length - 1];
-    running = !tail ? "research" : { research: "writer", writer: "schema_validator", schema_validator: tail.status === "ok" ? "fact_checker" : "writer", fact_checker: tail.status === "ok" ? "quality_judge" : "writer", quality_judge: "writer" }[tail.agent];
+    const attempt = last.writer?.attempt;
+    const open = CHECKS.filter((k) => last[k]?.attempt !== attempt);
+    running = !last.research ? ["research"] : !last.writer ? ["writer"] : open.length ? open : ["writer"];
   }
-  return AGENTS.map((a) => { const s = last[a.key]; const st = a.key === running ? "running" : s ? s.status : "pending"; return { a, s, st, n: count[a.key] || 0 }; });
+  return AGENTS.map((a) => { const s = last[a.key]; const st = running.includes(a.key) ? "running" : s ? s.status : "pending"; return { a, s, st, n: count[a.key] || 0 }; });
 }
 const nodeIcon = (n) => n.st === "running" ? "spin" : n.st === "ok" ? "check" : n.st === "error" ? "x" : n.st === "fail" ? "redo" : n.a.icon;
 async function loadFlow() {

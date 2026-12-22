@@ -7,9 +7,8 @@ from ..channels import rules_for
 from ..llm import LLMProvider, Usage
 from ..models import DraftMessage, QualityDecision, Requirement, ResearchContext, ValidationReport
 
-JUDGE_SYSTEM = """You are the final reviewer of an outgoing {channel} message. It has already passed
-structural checks (fields, length, links, cited sources) and a fact check of every claim against its
-source, so judge only its quality.
+JUDGE_SYSTEM = """You are the final reviewer of an outgoing {channel} message. Other agents are checking
+its structure (fields, length, links, cited sources) and its facts at the same time, so judge only its quality.
 
 Score each dimension from 1 (poor) to 5 (excellent):
 - relevance: does it achieve the stated purpose and respect the sender's preferences?

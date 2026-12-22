@@ -10,6 +10,7 @@ import httpx
 
 from .config import Settings
 from .models import Requirement, SearchResult
+from .nlp import injection_flags
 
 
 class SearchProvider(Protocol):
@@ -235,6 +236,8 @@ def run_searches(provider: SearchProvider, queries: list[str], limit: int,
             url = item.get("url", "")
             if not url or url in seen:
                 continue
+            if injection_flags(f"{item.get('title', '')}\n{item.get('snippet', '')}"):
+                continue  # a web page that tries to instruct the agents is not a source
             seen.add(url)
             results.append(SearchResult(id=f"S{len(results) + 1}", **item))
             if len(results) >= limit * 2:

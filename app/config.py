@@ -33,6 +33,7 @@ PRICING: dict[str, tuple[float, float]] = {
     "gemini-4-carbon": (4.00, 20.00),
     "gemini-4-neon": (3.00, 15.00),
     "gemini-4-hydrogen": (1.50, 7.50),
+    "gemini-helium": (1.50, 7.50),
     "gemini-3.8-flash": (0.75, 3.75),
     "gemini-3.6-flash": (0.75, 3.75),
     "gemini-3.5-flash-lite": (0.30, 2.50),
@@ -46,6 +47,19 @@ DEFAULT_MODELS: dict[str, tuple[str, str]] = {
     "anthropic": ("claude-opus-5-5", "claude-haiku-5-5"),
     "mock": ("mock", "mock"),
 }
+
+# The understanding agent reads every user message, so it gets the strongest models, best first.
+# Models your key can't use (Carbon and Neon need billing) are skipped automatically.
+SUPER_MODELS: dict[str, list[str]] = {
+    "gemini": ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen"],
+    "anthropic": ["claude-opus-5-5"],
+    "mock": ["mock"],
+}
+
+# Context windows in tokens. The understanding agent never fills more than CONTEXT_SHARE of the smallest
+# window among the models it may use; the oldest messages are left out first.
+CONTEXT_WINDOW: dict[str, int] = {"gemini": 1_048_576, "anthropic": 200_000}
+CONTEXT_SHARE = 0.5
 
 
 def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
@@ -61,6 +75,10 @@ class Settings:
     writer_model: str = field(default_factory=lambda: os.getenv("WRITER_MODEL", ""))
     # Layer 3 (quality gate) uses a lightweight, cheap model; empty = provider default.
     judge_model: str = field(default_factory=lambda: os.getenv("JUDGE_MODEL", ""))
+    # Understanding agent (reads every chat message). Comma-separated, best first; empty = strongest available.
+    super_models: list[str] = field(default_factory=lambda: [m.strip() for m in os.getenv("SUPER_MODEL", "").split(",") if m.strip()])
+    # "development" shows the agent-trace button in the chat; anything else hides it.
+    app_env: str = field(default_factory=lambda: os.getenv("APP_ENV", "production").strip().lower())
     gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", ""))
     # Tried in order when a Gemini model is overloaded (503) or rate limited (429).
     gemini_fallback_models: list[str] = field(default_factory=lambda: [
@@ -93,6 +111,10 @@ class Settings:
         writer, judge = DEFAULT_MODELS.get(self.llm_provider, ("", ""))
         self.writer_model = self.writer_model or writer
         self.judge_model = self.judge_model or judge
+        self.super_models = self.super_models or list(SUPER_MODELS.get(self.llm_provider, [self.writer_model]))
+        if self.llm_provider == "gemini":  # last resort: the general fallback list
+            self.super_models += [m for m in self.gemini_fallback_models if m not in self.super_models]
+        self.context_window = CONTEXT_WINDOW.get(self.llm_provider, 128_000)
 
 
 def get_settings() -> Settings:
