@@ -75,6 +75,8 @@ class Store:
                 self._db.execute("ALTER TABLE runs ADD COLUMN factcheck_json TEXT")
             # A fresh database gets a new id, so browsers can drop chat history about runs that no longer exist.
             self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('data_id', ?)", (uuid.uuid4().hex[:12],))
+            from .copilot.db import migrate
+            migrate(self._db)
             self._db.commit()
             self.data_id = self._db.execute("SELECT value FROM meta WHERE key='data_id'").fetchone()[0]
 

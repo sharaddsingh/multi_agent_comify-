@@ -24,6 +24,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .agents.emailcheck import EmailCheck, check_email
 from .agents.lookup import lookup
 from .agents.understanding import ChatIntent, DraftFields, Understanding, UnderstandingAgent
+from .copilot.db import CopilotDB
+from .copilot.head import BUSINESS_INTENTS, BusinessHead, classify_rules
+from .copilot.mvp import unavailable_chat_reply
 from .llm import LLMProvider
 from .models import Requirement
 from .nlp import clean, emails_in, injection_flags
@@ -126,6 +129,9 @@ class ChatResponse(BaseModel):
     sources: list[SourceLink] = Field(default_factory=list)
     memory: str = ""
     llm_used: bool = False
+    department: str = ""
+    workflow_id: Optional[str] = None
+    result: dict = Field(default_factory=dict)
     trace: Optional[dict] = None  # which agent called which; the API removes it outside development
 
 
@@ -153,6 +159,41 @@ class Trace:
 MEMORY_MAX = 600
 
 
+def _asks_to_mail(message: str) -> bool:
+    return bool(re.search(r"\b(e-?mails?|mails?|gmail)\b", message or "", re.I))
+
+
+def _template_request(message: str) -> bool:
+    return bool(re.search(
+        r"template library|save as template|list templates|create (a )?template|\btemplate for\b|\btemplates?\b",
+        message or "", re.I))
+
+
+def _sop_request(message: str) -> bool:
+    return bool(re.search(r"\bsop\b", message or "", re.I))
+
+
+def _metrics_request(message: str) -> bool:
+    return bool(re.search(
+        r"monthly revenue|customer acquisition cost|\bcac\b|refund rate|campaign roi|\broi\b",
+        message or "", re.I))
+
+
+def _business_support_case(message: str) -> bool:
+    """Customer-support cases that must not fall through to the outreach email card."""
+    text = message or ""
+    low = text.lower()
+    if re.search(r"\btemplates?\b", low):
+        return False
+    if not re.search(r"refund|complaint|apology", low):
+        return False
+    return bool(re.search(
+        r"wants a refund|refund request|we will process|already been processed|"
+        r"approve my refund|haven'?t received my refund|draft a reply|"
+        r"customer email:|confirmation email|named [A-Z][a-z]+",
+        text, re.I))
+
+
 def missing_fields(draft: dict) -> list[str]:
     """What is still needed, in the order it is asked for."""
     needed = ["recipient_name"] + (["recipient_email"] if draft.get("channel", "email") == "email" else []) + ["sender_name", "purpose"]
@@ -167,6 +208,7 @@ class Assistant:
         self.llm, self.store, self.search, self.use_dns = llm, store, search, use_dns
         self.lookup_models = lookup_models or models
         self.agent = UnderstandingAgent(llm, models, window, use_llm)
+        self.head = BusinessHead(CopilotDB(store), store, search, llm)
 
     # ---------- turn ----------
     def handle(self, req: ChatRequest) -> ChatResponse:
@@ -180,6 +222,10 @@ class Assistant:
         if flags or not message:
             lang = "hindi" if re.search(r"[\u0900-\u097f]", message) else "english"
             return ChatResponse(intent="blocked", reply=INJECTION_TEXT[lang], draft=draft, memory=self._memory(req.memory),
+                                suggestions=["What can you do?"], trace=trace.dump())
+        missing = unavailable_chat_reply(message)
+        if missing:
+            return ChatResponse(intent="unavailable", reply=missing, draft=draft, memory=self._memory(req.memory),
                                 suggestions=["What can you do?"], trace=trace.dump())
 
         # Earlier messages come from the browser: drop any that carry instructions.
@@ -197,11 +243,34 @@ class Assistant:
 
         if draft and u.intent.intent == "other" and (u.accepted or u.preferences):
             u.intent.intent = "create_message"  # an answer to our question, e.g. just a name
-        out = self._dispatch(u, req, message, draft, trace)
+        department = u.intent.intent if u.intent.intent in BUSINESS_INTENTS else (
+            classify_rules(message) if u.intent.intent == "other" else "")
+        if classify_rules(message) == "knowledge" and u.intent.intent not in {"create_message", "send"}:
+            department = "knowledge"
+        if _template_request(message) and not re.search(r"\b(?:e-?mail|mail) to\b", message, re.I):
+            department = "templates"
+        elif _sop_request(message):
+            department = "operations"
+        elif _metrics_request(message):
+            department = "analytics"
+        elif not emails_in(message) and _business_support_case(message):
+            department = "support"
+        if department:
+            t = time.perf_counter()
+            handled = self.head.handle(message, department)
+            trace.add("Business Head", department, t, "ok", handled.get("reply", "")[:180])
+            out = ChatResponse(intent=department, reply=handled.get("reply") or "I could not finish that request.",
+                               department=department, workflow_id=handled.get("workflow_id"),
+                               result={"steps": handled.get("steps", [])}, draft=draft,
+                               suggestions=["What can you do?", "Show stats"])
+        else:
+            out = self._dispatch(u, req, message, draft, trace)
         out.memory = self._memory(u.intent.memory_note) or self._memory(req.memory)
         out.llm_used = u.llm_used
         if self.agent.use_llm and not u.llm_used:  # say so, rather than quietly giving a weaker answer
-            out.reply += "\n\n_The AI service is busy, so I read this with simple rules. If I missed something, please send it again in a moment._"
+            capped = "spending cap" in str(u.attempts)
+            out.reply += ("\n\n_The Gemini spending limit has been reached, so I read this with simple rules. Raise the limit at "
+                          "aistudio.google.com/spend, or wait and try again._") if capped else "\n\n_The AI service is busy, so I read this with simple rules. If I missed something, please send it again in a moment._"
         out.trace = trace.dump(u)
         return out
 
@@ -298,7 +367,10 @@ class Assistant:
         draft = {**old, **u.accepted}
         if u.preferences:
             draft["preferences"] = list(dict.fromkeys([*draft.get("preferences", []), *u.preferences]))[:20]
-        draft.setdefault("channel", "email")
+        if u.accepted.get("channel"):
+            draft["channel"] = u.accepted["channel"]
+        elif not draft.get("channel"):
+            draft["channel"] = "email" if _asks_to_mail(req.message) else "chat"
         if req.profile.sender_name and not draft.get("sender_name") and not injection_flags(f"{req.profile.sender_name} {req.profile.sender_org or ''}"):
             draft["sender_name"] = req.profile.sender_name
             if req.profile.sender_org:

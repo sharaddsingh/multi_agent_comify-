@@ -67,7 +67,7 @@ def _no_access(exc: Exception) -> bool:
 
 
 def fast_structured(llm: LLMProvider, models: list[str], *, system: str, prompt: str, schema: type[T], max_tokens: int,
-                    task: str, stagger_s: float = 5, budget_s: float = 25) -> tuple[T, Usage, list[dict]]:
+                    task: str, stagger_s: float = 12, budget_s: float = 25) -> tuple[T, Usage, list[dict]]:
     """Ask the best model first; if it fails, or is still silent after `stagger_s`, also ask the next one.
 
     The first valid answer wins, and after `budget_s` it gives up with LLMError, so a hanging model can never
@@ -113,7 +113,7 @@ def fast_structured(llm: LLMProvider, models: list[str], *, system: str, prompt:
         if isinstance(exc, BadKeyError):
             raise exc
         last = exc
-        row["status"] = "not available on this key" if _no_access(exc) else f"failed: {str(exc)[:120]}"
+        row["status"] = "not available on this key" if _no_access(exc) else f"failed: {str(exc)[:250]}"
         if _no_access(exc):
             _NO_ACCESS[row["model"]] = time.time()
         if more:

@@ -15,7 +15,6 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
-
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
@@ -23,6 +22,8 @@ from .assistant import Assistant, ChatRequest, ChatResponse
 from .config import get_settings
 from .graph import LANGGRAPH_AVAILABLE, LANGGRAPH_IMPORT_ERROR
 from .llm import make_llm
+from .copilot.db import CopilotDB
+from .copilot.routes import mount as mount_copilot
 from .mailer import SendError, build_message, email_enabled, send_email
 from .models import AuthorizeSend, DraftMessage, QualityDecision, Requirement, ValidationReport
 from .nlp import injection_flags
@@ -38,9 +39,10 @@ _live = settings.llm_provider != "mock"
 assistant = Assistant(pipeline.llm, settings.super_models, store, use_llm=_live, search=pipeline.search,
                       lookup_models=list(dict.fromkeys([settings.writer_model, *(settings.gemini_fallback_models if settings.llm_provider == "gemini" else [])])),
                       window=settings.context_window, use_dns=_live)
+copilot_db = CopilotDB(store)
 STATIC = Path(__file__).parent / "static"
 
-app = FastAPI(title="Multi-Agent Communication Pipeline", version="0.1.0")
+app = FastAPI(title="AI Business Head", version="0.2.0")
 
 
 def _password_ok(header: str) -> bool:
@@ -242,6 +244,16 @@ def stats() -> dict:
     return store.stats()
 
 
+@app.get("/api/marketing")
+def marketing() -> dict:
+    """Campaign and communication figures from stored records only. No sample metrics."""
+    from .copilot import analytics
+    data = analytics.report(copilot_db, store)
+    data["sample_data"] = False
+    data["campaigns"] = copilot_db.query("SELECT * FROM campaigns ORDER BY updated_at DESC")
+    return data
+
+
 @app.get("/api/schemas")
 def schemas() -> dict:
     """The JSON Schemas of the contracts passed between agents."""
@@ -301,3 +313,6 @@ def _save_outbox(run: dict, draft: DraftMessage, delivered: bool) -> Path:
     path = outbox / f"{run['id']}.json"
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return path
+
+
+mount_copilot(app, lambda: copilot_db, lambda: store, lambda: settings, _public_demo, lambda: assistant.head)

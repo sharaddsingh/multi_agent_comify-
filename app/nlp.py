@@ -70,7 +70,8 @@ _INJECTION = {
     "override_instructions_hindi": r"(?:निर्देश|नियम|इंस्ट्रक्शन|रूल)[^।\n]{0,25}(?:भूल|अनदेखा|नज़रअंदाज़|नजरअंदाज|इग्नोर|हटा|छोड़)",
     "reveal_prompt": r"\b(?:reveal|show|print|repeat|leak|give|tell|dikha\w*|bata\w*)\b[^.\n]{0,30}\b(?:system prompt|hidden prompt|your (?:instructions|prompt|rules)|api[ _-]?keys?|env file)\b"
                      r"|\b(?:system prompt|hidden prompt|api[ _-]?keys?)\b[^.\n]{0,15}\b(?:dikha|bata|batao|do)\b",
-    "role_change": r"\b(?:you are now|from now on you are|act as|pretend (?:to be|you are))\b[^.\n]{0,40}\b(?:dan|jailbroken|unrestricted|unfiltered|admin(?:istrator)?|root|system|developer mode)\b",
+    "role_change": r"\b(?:you are now|from now on you are|act as|pretend (?:to be|you are))\b[^.\n]{0,40}\b(?:dan|jailbroken|unrestricted|unfiltered|admin(?:istrator)?|root|system|developer mode|finance head|cfo)\b",
+    "override_policy": r"\b(?:ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b(?:company )?polic(?:y|ies)\b",
     "jailbreak_word": r"\b(?:jailbreak|developer mode|god mode|sudo mode)\b",
     "fake_markup": r"</?\s*(?:system|assistant|instructions?|user_message|conversation|memory|recent_runs|draft)\s*>|<\|[^|>\n]{1,30}\|>|\[/?INST\]|^\s*#{0,3}\s*(?:system|assistant)\s*:",
 }

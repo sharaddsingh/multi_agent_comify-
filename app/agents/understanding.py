@@ -37,11 +37,15 @@ class Detail(BaseModel):
 class ChatIntent(BaseModel):
     """What the model returns. Checked by `ground` before anything uses it."""
     intent: Literal["create_message", "research", "verify_email", "run_status", "list_runs", "stats", "explain_flow",
-                    "send", "help", "other"] = Field(
-        description="create_message: wants an email/chat message or template written, or is giving or changing details of one. "
+                    "send", "help", "other", "support", "templates", "marketing", "inbox", "operations",
+                    "analytics", "knowledge", "playground"] = Field(
+        description="create_message: wants a message written to a person, or is giving or changing details of one. "
         "research: asks for information about a company, person or topic. verify_email: asks if an email address is right "
         "or wrong. run_status: what happened in / progress of a run. list_runs: recent runs. stats: totals, cost, approval "
         "rate. explain_flow: how this system works. send: wants an already written message sent. help: what can you do. "
+        "support: refund, complaint or other customer-support reply. templates: create, list or edit a reusable template. marketing: strategy, "
+        "campaign, content or competitor work. inbox: incoming email. operations: SOP, checklist or internal process. "
+        "analytics: business report from stored data. knowledge: company knowledge base. playground: test the system. "
         "other: anything else.")
     also: list[Literal["research", "verify_email"]] = Field(
         default_factory=list, description="Extra jobs asked for in the same message, besides `intent`.")
@@ -118,7 +122,14 @@ Details:
 - Return a detail only if the user gave it in latest_message, or earlier in the conversation and it is missing from draft.
 - `quote` must be copied exactly from the user's words. Never invent or complete names, addresses, companies,
   numbers or dates. If something is missing, leave it out.
-- You don't know facts about the world. Never state one in `reply`; if the user asks for information, use intent "research"."""
+- You don't know facts about the world. Never state one in `reply`; if the user asks for information, use intent "research".
+- Customer refund or complaint replies are intent "support", unless the user is filling a sendable message card.
+- Creating, listing or editing a reusable template is intent "templates". Do not ask for a recipient for that.
+- Questions about stored company policy, FAQs, brand voice or the knowledge base are "knowledge".
+- Marketing strategy, campaigns, content calendars and competitor work are "marketing". SOPs and checklists are "operations".
+- A weekly business report is "analytics". Company policy or knowledge-base edits are "knowledge".
+- If the user is asking normally, keep the answer in chat. Use channel "email" only when they ask to write or send mail.
+- Use intent "create_message" only when they want a message written to someone."""
 
 
 # ------------------------------------------------------------------ prompt within the context limit
@@ -216,7 +227,7 @@ def fill_obvious(message: str, waiting: list[str], accepted: dict, emails: list[
 # ------------------------------------------------------------------ the agent
 class UnderstandingAgent:
     def __init__(self, llm: LLMProvider, models: list[str], window: int = 128_000, use_llm: bool = True,
-                 stagger_s: float = 5, budget_s: float = 25) -> None:
+                 stagger_s: float = 12, budget_s: float = 25) -> None:
         self.llm, self.models, self.window, self.use_llm = llm, models, window, use_llm
         self.stagger_s, self.budget_s = stagger_s, budget_s
 
@@ -240,7 +251,7 @@ class UnderstandingAgent:
                                      input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, cost_usd=usage.cost_usd,
                                      context_percent=percent, turns_used=used)
             except Exception as exc:  # noqa: BLE001 - every model failed or ran out of time: use the rules below
-                attempts = attempts or [{"model": ", ".join(self.models), "status": f"failed: {str(exc)[:200]}", "ms": 0}]
+                attempts = attempts or [{"model": ", ".join(self.models), "status": f"failed: {str(exc)[:600]}", "ms": 0}]
         else:
             attempts = []
         intent = rule_intent(message)
@@ -286,11 +297,41 @@ def rule_intent(message: str) -> ChatIntent:
     make = lambda intent, **kw: ChatIntent(intent=intent, language=hindi, summary=message[:200], **kw)  # noqa: E731
     if addressed and has("verify", "valid", "check", "sahi hai", "right or wrong", "galat", "सही"):
         return make("verify_email")
-    writes = has("write", "draft", "compose", "likh", "template", "message to", "email to", "mail to", "chat to", "लिख")
-    if has("send", "bhej", "भेज") and not (addressed or re.search(r"\b(?:e-?mail|message|mail) to\b", low)):
+    writes = has("write", "draft", "compose", "likh", "message to", "email to", "mail to", "chat to", "लिख")
+    writing_customer = has("refund", "complaint", "apology") and has("mail", "email", "likh", "write", "draft")
+    if has("send", "bhej", "भेज") and not writing_customer and not (addressed or re.search(r"\b(?:e-?mail|message|mail) to\b", low)):
         return make("send", run_ref="latest")
+    named_recipient = bool(re.search(r"\b(?:to|for)\s+[A-Za-z]", m))
+    if has("template") and has("create", "make", "generate", "banao", "save", "list", "library") and not has("email to", "mail to", "send"):
+        return make("templates")
+    if has("sop"):
+        return make("operations")
+    if re.search(r"monthly revenue|customer acquisition cost|\bcac\b|refund rate|campaign roi|\broi\b", low):
+        return make("analytics")
+    if re.search(r"wants a refund|already been processed|approve my refund|haven'?t received my refund|customer email:", low):
+        return make("support")
+    if writing_customer and not addressed and not named_recipient:
+        return make("support")
     if writes or addressed:
         return make("create_message", details=rule_details(m))
+    if not writes and has("knowledge base", "refund policy", "cancellation policy", "brand voice", "company profile"):
+        return make("knowledge")
+    if writing_customer or (has("refund", "complaint") and has("customer", "mail", "email")):
+        return make("support")
+    if has("sop", "checklist", "onboarding", "meeting summary", "vendor"):
+        return make("operations")
+    if has("weekly report", "performance report", "analytics") or re.search(r"monthly revenue|refund rate|campaign roi|\broi\b", low):
+        return make("analytics")
+    if has("marketing strategy", "content calendar", "linkedin", "competitor", "campaign", "newsletter", "marketing"):
+        return make("marketing")
+    if has("inbox", "unread"):
+        return make("inbox")
+    if has("knowledge base", "refund policy", "brand voice"):
+        return make("knowledge")
+    if has("playground", "test scenario"):
+        return make("playground")
+    if has("template library", "list templates"):
+        return make("templates")
     if q := re.match(r"\s*(?:please\s+)?(?:research|google|search(?: for)?|look up|find out about)\s+(.{2,200})", m, re.I | re.S):
         return make("research", research_query=q.group(1).strip())
     if re.search(r"\bstats?\b", low):  # before the fuzzy match: "stats" is one letter away from "status"

@@ -1,7 +1,6 @@
-# Multi-Agent Communication Pipeline with Three-Layer Verification
+# AI Business Head — Founder Copilot
 
-A team of AI agents that **researches, writes, checks and approves** personalised emails
-and chat messages. Each agent hands structured JSON to the next. Code checks every
+This app started as a **Multi-Agent Communication Pipeline with Three-Layer Verification** and now also acts as a founder's copilot. The original message pipeline is unchanged: agents still **research, write, check and approve** personalised emails and chat messages. Each agent hands structured JSON to the next. Code checks every
 draft, and so does a fact checker. Every step is recorded in a dashboard, and **nothing
 is sent until a person approves it**.
 
@@ -55,6 +54,31 @@ checks, so a message goes out only when it is correct **and** a person has signe
 wants AI-written messages with an audit trail and a human sign-off.
 
 ---
+
+## AI Business Head
+
+The chat is the main entry point. Ask in English, Hindi or Hinglish. The understanding agent picks a department: customer support, templates, marketing, inbox, operations, analytics, knowledge or the testing playground. Existing message requests still go through research, writing and the three checks.
+
+The Business Head runs a LangGraph workflow: understand, classify, retrieve company context, plan, execute specialists, then rule check, fact check and quality review. Support drafts cover refund acknowledgement, approval, rejection, confirmation, delay, status, complaints, apologies, payment failures, orders, follow-ups, feedback, escalation and retention. A refund email never issues a refund.
+
+Templates can be created, edited, searched, duplicated, filled, compared across versions and saved from a draft. Marketing can research, outline an audience, write a labelled strategy, draft content, build campaigns, import CSV recipients, create welcome/nurture sequences with A/B subjects, and hold a review queue. Nothing is marked published unless a connected platform confirms it.
+
+Inbox reading uses the Gmail API when `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` are set. SMTP still only sends approved mail. If Gmail API credentials are missing, sync reports that it is unavailable and imports nothing.
+
+Operations can save SOPs, checklists, meeting summaries, tasks, vendor drafts and escalation notes. The playground stores scenario reports and can rerun failed or regression tests. Analytics uses stored records only. Open rates, revenue and ROI stay unavailable until those sources are connected.
+
+Optional setup:
+
+| Setting | What it does |
+|---|---|
+| `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` | Authorised Gmail API inbox access. Without them, inbox sync reports that it is unavailable. |
+| `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_ID` | WhatsApp Business sending after approval. Unconfigured WhatsApp stays unavailable. |
+| `SLACK_BOT_TOKEN` | Slack posts after approval. Unconfigured Slack stays unavailable. |
+| `GOOGLE_SHEETS_ID` / `GOOGLE_SHEETS_TOKEN` | Live sheet reads. CSV upload works without Sheets. |
+| `GOOGLE_CALENDAR_ID` / `GOOGLE_CALENDAR_TOKEN` | Calendar events. Unconfigured calendar stays unavailable. |
+| `PAYMENT_PROVIDER` / `PAYMENT_API_KEY` | Verified refund execution after policy checks and named approval. Without them, refunds are refused. |
+| `COPILOT_ROLE` | `founder`, `approver`, `editor` or `viewer`. Default is founder. |
+| `DATABASE_URL` | Optional PostgreSQL URL. Local development keeps SQLite. |
 
 ## Quick start
 
@@ -129,7 +153,10 @@ Use a paid tier before putting real customer data through it.
 4. **Read the result card:** each check, the quality scores, and the exact text to be sent.
 5. **Send a test to yourself**, then **Send email**. You type your name and tick a
    confirmation box, and the approval is stored with your name.
-6. **Review** in **Overview** (approval rate, time, cost, why runs stopped). **Export to
+6. **Dashboard** (left menu, or the button above the chat) shows a marketing view: emails sent, received and
+   replied, cost, cost per reply, budget and campaigns. **It uses made-up sample data for now**
+   (`app/marketing.py`): replies and bounces aren't tracked yet.
+7. **Review** in **Overview** (approval rate, time, cost, why runs stopped). **Export to
    spreadsheet** for reports, and delete old test runs.
 
 Measured cost: about **$0.004–$0.014 per message** with the default Gemini models.
@@ -143,7 +170,7 @@ calls the next agents. If one message asks for several things, those agents run 
 
 - **Model:** the strongest one your key can use: `gemini-4-carbon`, `gemini-4-neon`, `gemini-helium`, then
   `gemini-4-hydrogen`. Carbon and Neon need billing and are skipped on a free key. Set `SUPER_MODEL` to choose.
-- **Speed:** if a model is silent for 5 seconds, the next one is asked too and the first valid answer wins. After
+- **Speed:** if a model is silent for 12 seconds, the next one is asked too and the first valid answer wins. After
   25 seconds, fixed rules answer instead, so you always get a reply. The chat shows what it is waiting for.
 - **Broken language:** the model handles spelling, grammar and mixed languages. Code repairs addresses
   ("suraj at the rate gmail dot com") and takes direct answers ("suraj") as the thing that was just asked.
@@ -237,7 +264,7 @@ These are by design or need more than code, so check them yourself:
 .venv\Scripts\python -m pytest
 ```
 
-104 tests, all offline. They cover every rule, the fact checker's policy, rewrite and
+109 tests, all offline. They cover every rule, the fact checker's policy, rewrite and
 rejection paths (including simulated hallucinations caught by the right layer), the send
 gate, Gmail sending against a fake mail server, the chat assistant, the dashboard
 password, Gemini fallback, and Gemini and Tavily search parsing.
@@ -328,6 +355,7 @@ land in spam. Only email people who expect to hear from you, and offer a way to 
 | `app/store.py` | SQLite storage for runs and steps (tokens, cost, timing, full JSON). |
 | `app/api.py` | FastAPI: runs, stats, export, chat, send gate, optional password. |
 | `app/cli.py` / `app/evals.py` | Run one request / evaluate a folder of requests. |
+| `app/copilot/` | Business Head departments, knowledge, approvals, inbox, playground and integrations. |
 | `app/static/dashboard.html` | The web app, one file with no build step. |
 | `examples/` | Sample requests, used by the tests and the eval. |
 | `render.yaml` | One-click deploy settings for Render. |
@@ -366,7 +394,6 @@ Then open http://localhost:8001. Change `/mnt/d/Multi_agent` if your copy is som
 
 ## What's next
 
-- A chat sender (WhatsApp Business API or a Slack webhook) next to the Gmail sender.
-- Bulk CSV mode with a review queue.
-- Accounts and roles for teams; PostgreSQL and a job queue for volume.
-- A bigger eval set with expected outcomes, scored on every change.
+- Authorise Gmail API, WhatsApp, Slack, Sheets, Calendar and a payment provider when those accounts are ready.
+- Move a multi-user deployment from SQLite to PostgreSQL with `DATABASE_URL`.
+- Keep adding playground scenarios as the company policies change.
